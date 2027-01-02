@@ -1,0 +1,10 @@
+fn add(a: &mut usize, b: &mut usize) {
+    *a += 2;
+    *b += 3;
+}
+fn main() {
+    let mut sum = 0usize;
+    let mut other = 0usize;
+    add(&mut sum, &mut sum);
+    assert_eq!(sum + other, 5);
+}

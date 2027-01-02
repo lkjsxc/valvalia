@@ -1,0 +1,70 @@
+use crate::chunks::Chunk;
+use crate::partition::Interval;
+
+#[derive(Clone, Copy)]
+pub struct Tag {
+    pub pair: usize,
+    pub round: usize,
+    pub first: usize,
+    pub end: usize,
+    pub shifts: Interval,
+}
+
+pub fn tag(chunk: &Chunk, round: usize, lo: usize, hi: usize) -> Tag {
+    Tag {
+        pair: chunk.shape.id,
+        round,
+        first: chunk.first,
+        end: chunk.end,
+        shifts: Interval { lo, hi },
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Refusal {
+    MissingSlot,
+    Pair,
+    Round,
+    Rows,
+    Range,
+    MissingRow,
+    Crossed,
+    Costs,
+    Left,
+    Right,
+    History,
+    Totals,
+}
+
+pub fn reason(failure: Refusal) -> &'static str {
+    match failure {
+        Refusal::MissingSlot => "slot",
+        Refusal::Pair => "pair",
+        Refusal::Round => "round",
+        Refusal::Rows => "rows",
+        Refusal::Range => "range",
+        Refusal::MissingRow => "missing",
+        Refusal::Crossed => "crossed",
+        Refusal::Costs => "cost",
+        Refusal::Left => "left",
+        Refusal::Right => "right",
+        Refusal::History => "history",
+        Refusal::Totals => "totals",
+    }
+}
+
+pub fn identity(actual: Tag, expected: Tag) -> Result<(), Refusal> {
+    if actual.pair != expected.pair {
+        return Err(Refusal::Pair);
+    }
+    if actual.round != expected.round {
+        return Err(Refusal::Round);
+    }
+    if actual.first != expected.first || actual.end != expected.end {
+        return Err(Refusal::Rows);
+    }
+    if actual.shifts != expected.shifts {
+        return Err(Refusal::Range);
+    }
+    Ok(())
+}

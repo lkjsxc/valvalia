@@ -1,0 +1,15 @@
+struct Cursor { pos: usize, end: usize }
+impl Iterator for Cursor {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.pos == self.end { return None; }
+        self.pos += 1;
+        Some(self.pos - 1)
+    }
+    fn count(self) -> usize { self.end - self.pos }
+}
+fn main() {
+    let mut c = Cursor { pos: 0, end: 4 };
+    assert_eq!(c.next(), Some(0));
+    assert_eq!(c.count(), 3);
+}

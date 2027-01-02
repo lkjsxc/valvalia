@@ -1,0 +1,6 @@
+trait Search { fn shifts(&self) -> std::ops::Range<usize>; }
+struct Band { end: usize }
+impl Search for Band {
+    fn shifts(&self) -> std::ops::Range<usize> { 0..self.end }
+}
+fn main() { let b = Band { end: 3 }; assert_eq!(b.shifts().count(), 3); }

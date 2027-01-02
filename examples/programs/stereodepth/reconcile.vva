@@ -1,0 +1,124 @@
+// Verify the owner's incremental counts from the committed edge table.
+// Scan incident costs directly, without consulting either ranking or using
+// the confidence routine. This also works at a retry, before the next
+// interior row has been committed.
+use crate::costs::{self, Row};
+use crate::input::Shape;
+use crate::mutual::Totals;
+
+#[derive(Clone, Copy)]
+enum Choice {
+    Border,
+    Uncertain,
+    Certain(usize),
+}
+
+fn choice(row: &Row, x: usize, back: bool, margin: usize) -> Choice {
+    let mut low = costs::ABSENT;
+    let mut shift = 0usize;
+    for d in row.lo..row.hi {
+        let cost = row.read(x, d, back);
+        if cost < low {
+            low = cost;
+            shift = d;
+        }
+    }
+    if low == costs::ABSENT {
+        return Choice::Border;
+    }
+    for d in row.lo..row.hi {
+        let cost = row.read(x, d, back);
+        if d != shift && cost != costs::ABSENT && cost < low + margin {
+            return Choice::Uncertain;
+        }
+    }
+    Choice::Certain(shift)
+}
+
+fn choices(s: Shape, row: &Row, back: bool) -> Vec<Choice> {
+    let mut result = Vec::with_capacity(s.w);
+    for x in 0..s.w {
+        result.push(choice(row, x, back, s.margin));
+    }
+    result
+}
+
+struct Census {
+    borders: usize,
+    ties: usize,
+    uncertain_returns: usize,
+    wrong_returns: usize,
+    forward: usize,
+    backward: usize,
+    shifts: Vec<usize>,
+}
+
+impl Census {
+    fn row(&mut self, s: Shape, row: &Row) {
+        let left = choices(s, row, false);
+        let right = choices(s, row, true);
+        // Count the reasons from the left. A legal edge makes the right
+        // point an interior point, even when its choice is uncertain.
+        for x in 0..s.w {
+            match left[x] {
+                Choice::Border => self.borders += 1,
+                Choice::Uncertain => self.ties += 1,
+                Choice::Certain(d) => {
+                    assert!(x >= d);
+                    match right[x - d] {
+                        Choice::Border => panic!("unpaired incident edge"),
+                        Choice::Uncertain => self.uncertain_returns += 1,
+                        Choice::Certain(other) => {
+                            if d == other {
+                                self.forward += 1;
+                            } else {
+                                self.wrong_returns += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Now build the histogram starting from the right. Each right
+        // point can contribute at most once, even if many left points
+        // named it as their first choice.
+        for target in 0..s.w {
+            if let Choice::Certain(d) = right[target] {
+                assert!(target + d < s.w);
+                if let Choice::Certain(other) = left[target + d] {
+                    if d == other {
+                        self.backward += 1;
+                        self.shifts[d] += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn check(s: Shape, rows: &[Row], totals: &Totals) {
+    let mut audit = Census {
+        borders: 0,
+        ties: 0,
+        uncertain_returns: 0,
+        wrong_returns: 0,
+        forward: 0,
+        backward: 0,
+        shifts: vec![0usize; s.d + 1],
+    };
+    for y in 0..rows.len() {
+        assert_eq!(rows[y].y, y);
+        assert_eq!(rows[y].lo, 0);
+        assert_eq!(rows[y].hi, s.d + 1);
+        audit.row(s, &rows[y]);
+    }
+    assert_eq!(audit.borders, totals.border);
+    assert_eq!(audit.ties, totals.ambiguous);
+    assert_eq!(audit.uncertain_returns, totals.reverse);
+    assert_eq!(audit.wrong_returns, totals.disagreement);
+    assert_eq!(audit.forward, audit.backward);
+    assert_eq!(audit.backward, totals.matched);
+    assert!(audit.shifts == totals.bins);
+    assert_eq!(totals.count(), s.w * rows.len());
+}

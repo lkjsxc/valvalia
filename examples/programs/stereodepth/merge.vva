@@ -1,0 +1,42 @@
+use crate::costs::{self, Row};
+use crate::input::Shape;
+use crate::proposal::Reply;
+use crate::order;
+
+// Preserve complete audit costs separately. Selection sees only the top
+// two candidates from each direction in each slot.
+fn copy_costs(target: &mut Row, part: &Row) {
+    for x in 0..part.left.len() {
+        for d in part.lo..part.hi {
+            let index = target.index(x, d);
+            target.values[index] = part.read(x, d, false);
+        }
+    }
+}
+
+fn fold(target: &mut Row, part: &Row) {
+    assert_eq!(target.y, part.y);
+    for x in 0..part.left.len() {
+        target.left[x].merge(part.left[x]);
+        target.right[x].merge(part.right[x]);
+    }
+    copy_costs(target, part);
+}
+
+pub fn combine(s: Shape, replies: &[Reply]) -> Vec<Row> {
+    let count = replies[0].rows.len();
+    let mut merged = Vec::with_capacity(count);
+    for index in 0..count {
+        let y = replies[0].rows[index].y;
+        let mut row = costs::blank(s, y, 0, s.d + 1);
+        for reply in replies {
+            fold(&mut row, &reply.rows[index]);
+        }
+        for x in 0..s.w {
+            assert!(order::valid(s, &row, x, false, row.left[x]));
+            assert!(order::valid(s, &row, x, true, row.right[x]));
+        }
+        merged.push(row);
+    }
+    merged
+}

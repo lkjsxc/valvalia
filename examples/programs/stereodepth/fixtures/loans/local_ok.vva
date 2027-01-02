@@ -1,0 +1,8 @@
+fn row<'a>(input: &'a [u8]) -> &'a [u8] {
+    let image = vec![input[0], input[1]];
+    &input[..]
+}
+fn main() {
+    let pixels = [4u8, 7];
+    assert_eq!(row(&pixels)[1], 7);
+}

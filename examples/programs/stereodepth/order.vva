@@ -1,0 +1,74 @@
+// Validate ranks without selecting winners again. Count the entries strictly
+// before each claimed place. Every dense cell has one shift, so (cost, shift)
+// is a total order, including ties at the boundary of two slots.
+use crate::costs::{self, Row};
+use crate::input::Shape;
+use crate::rank::{Hit, Top};
+
+struct Place {
+    hit: Option<Hit>,
+    seen: bool,
+    before: usize,
+}
+
+fn claim(hit: Option<Hit>) -> Place {
+    Place {
+        hit,
+        seen: false,
+        before: 0,
+    }
+}
+
+impl Place {
+    fn visit(&mut self, shift: usize, cost: usize) {
+        if let Some(h) = self.hit {
+            if shift == h.d && cost == h.cost {
+                self.seen = true;
+            }
+            if cost < h.cost || (cost == h.cost && shift < h.d) {
+                self.before += 1;
+            }
+        }
+    }
+
+    fn correct(&self, position: usize, count: usize) -> bool {
+        if count <= position {
+            return self.hit.is_none();
+        }
+        self.seen && self.before == position
+    }
+}
+
+// The audit table is indexed from the left. For a right endpoint x the
+// stored left coordinate is x+d. Check the two extents independently of
+// the cursor and validate every absent entry as well.
+fn allowed(s: Shape, y: usize, x: usize, d: usize, back: bool) -> bool {
+    if y < s.r || y + s.r >= s.h {
+        return false;
+    }
+    if back {
+        x >= s.r && x + d + s.r < s.w
+    } else {
+        x >= d + s.r && x + s.r < s.w
+    }
+}
+
+pub fn valid(s: Shape, row: &Row, x: usize, back: bool, top: Top) -> bool {
+    let mut first = claim(top.first);
+    let mut second = claim(top.second);
+    let mut count = 0usize;
+    for d in row.lo..row.hi {
+        let cost = row.read(x, d, back);
+        if allowed(s, row.y, x, d, back) {
+            if cost > s.limit() {
+                return false;
+            }
+            count += 1;
+            first.visit(d, cost);
+            second.visit(d, cost);
+        } else if cost != costs::ABSENT {
+            return false;
+        }
+    }
+    first.correct(0, count) && second.correct(1, count)
+}

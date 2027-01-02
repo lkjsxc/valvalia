@@ -1,0 +1,96 @@
+// A diagnostic row holds a cost for each legal edge, addressed from its
+// left end. The same edge contributes to two different top-two lists.
+use crate::confidence::Winners;
+use crate::input::Shape;
+use crate::rank::{self, Hit, Top};
+use crate::strip::Strip;
+
+pub const ABSENT: usize = 65536;
+
+pub struct Row {
+    pub y: usize,
+    pub lo: usize,
+    pub hi: usize,
+    pub left: Vec<Top>,
+    pub right: Vec<Top>,
+    pub values: Vec<usize>,
+}
+
+pub fn blank(s: Shape, y: usize, lo: usize, hi: usize) -> Row {
+    Row {
+        y,
+        lo,
+        hi,
+        left: vec![rank::empty(); s.w],
+        right: vec![rank::empty(); s.w],
+        values: vec![ABSENT; s.w * (hi - lo)],
+    }
+}
+
+impl Row {
+    pub fn index(&self, x: usize, d: usize) -> usize {
+        x * (self.hi - self.lo) + (d - self.lo)
+    }
+
+    pub fn add(&mut self, x: usize, hit: Hit) {
+        let i = self.index(x, hit.d);
+        assert_eq!(self.values[i], ABSENT);
+        self.values[i] = hit.cost;
+        self.left[x].add(hit);
+        self.right[x - hit.d].add(hit);
+    }
+
+    pub fn collect(&mut self, s: Shape, strip: &Strip) {
+        for k in 0..strip.vertical.len() {
+            let hit = Hit {
+                d: strip.d,
+                cost: strip.vertical[k],
+            };
+            assert!(hit.cost <= s.limit());
+            self.add(k + s.r + strip.d, hit);
+        }
+    }
+
+    pub fn read(&self, x: usize, d: usize, back: bool) -> usize {
+        let source = if back { x + d } else { x };
+        if source >= self.left.len() {
+            return ABSENT;
+        }
+        self.values[self.index(source, d)]
+    }
+
+    pub fn write(&self, back: bool, out: &mut String) {
+        let side = if back { "R" } else { "L" };
+        for x in 0..self.left.len() {
+            out.push_str(&format!("costs {} {} {}", side, x, self.y));
+            for d in self.lo..self.hi {
+                let cost = self.read(x, d, back);
+                if cost != ABSENT {
+                    out.push_str(&format!(" {}@{}", d, cost));
+                }
+            }
+            out.push('\n');
+        }
+    }
+}
+
+pub fn flatten(rows: &[Row], s: Shape) -> Winners {
+    let mut left = Vec::with_capacity(s.area());
+    let mut right = Vec::with_capacity(s.area());
+    for y in 0..s.h {
+        assert_eq!(rows[y].y, y);
+        left.extend_from_slice(&rows[y].left);
+        right.extend_from_slice(&rows[y].right);
+    }
+    Winners { left, right }
+}
+
+pub fn report(rows: &[Row], s: Shape, out: &mut String) {
+    for row in rows {
+        row.write(false, out);
+        row.write(true, out);
+    }
+    let winners = flatten(rows, s);
+    crate::confidence::table(&winners, s, out);
+    crate::mutual::table(s, &winners, out);
+}

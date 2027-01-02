@@ -1,0 +1,69 @@
+use crate::geometry::Point;
+use crate::input::Shape;
+
+pub trait Search {
+    type Shifts: Iterator<Item = usize>;
+    fn shifts(&self, s: Shape) -> Self::Shifts;
+}
+
+pub struct Cursor {
+    current: usize,
+    end: usize,
+}
+
+impl Cursor {
+    pub fn new(end: usize) -> Cursor {
+        Cursor { current: 0, end }
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.end - self.current
+    }
+}
+
+impl Iterator for Cursor {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        if self.current == self.end {
+            return None;
+        }
+        let shift = self.current;
+        self.current += 1;
+        Some(shift)
+    }
+}
+
+// Rebuild from the original point to keep the count comparison independent.
+fn visit(p: Point, s: Shape, prefix: usize) -> usize {
+    let mut scan = p.shifts(s);
+    for i in 0..prefix {
+        assert_eq!(scan.next(), Some(i));
+    }
+    let mut seen = 0usize;
+    for d in scan {
+        assert_eq!(d, prefix + seen);
+        seen += 1;
+    }
+    seen
+}
+
+pub fn prefixes(p: Point, s: Shape, out: &mut String) {
+    let mut cursor = p.shifts(s);
+    let mut prefix = 0usize;
+    loop {
+        let count = cursor.remaining();
+        let seen = visit(p, s, prefix);
+        assert_eq!(count, seen);
+        out.push_str(&format!("{} {} {}\n", prefix, count, seen));
+        match cursor.next() {
+            Some(d) => {
+                assert_eq!(d, prefix);
+                prefix += 1;
+            }
+            None => break,
+        }
+    }
+    assert_eq!(cursor.next(), None);
+    assert_eq!(cursor.remaining(), 0);
+}

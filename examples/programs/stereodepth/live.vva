@@ -1,0 +1,115 @@
+// One scheduled pair on stdin. The owner writes each accepted prefix before
+// requesting the next line. Finish requires EOF after the last planned row.
+mod geometry;
+mod search;
+mod rank;
+mod square;
+mod confidence;
+mod mutual;
+mod strip;
+mod costs;
+mod rolling;
+mod chunks;
+mod reconcile;
+mod release;
+mod stream;
+mod ranges;
+mod partition;
+mod order;
+mod merge;
+mod proposal;
+mod workers;
+mod retry;
+mod protocol;
+mod verify;
+mod bounds;
+mod input;
+mod lines;
+
+use crate::input::{Fault, Fields};
+use crate::lines::Reader;
+use crate::ranges::Session;
+
+fn next(reader: &mut Reader, input: &mut Stdin, field: usize) -> Result<Vec<u8>, Fault> {
+    let Some(bytes) = reader.next(input)? else {
+        return Err(Fault {
+            at: field + 1,
+            kind: "missing",
+        });
+    };
+    if bytes.len() > input::LINE_LIMIT {
+        return Err(Fault {
+            at: 0,
+            kind: "bytes",
+        });
+    }
+    Ok(bytes)
+}
+
+fn begin(reader: &mut Reader, input: &mut Stdin) -> Result<(Session, usize), Fault> {
+    let bytes = next(reader, input, 0)?;
+    let mut fields = Fields::new(&bytes);
+    fields.read(13, 13, "mode")?;
+    let shape = input::header(&mut fields)?;
+    let owner = ranges::session(&mut fields, shape, 13)?;
+    fields.end()?;
+    Ok((owner, fields.field))
+}
+
+fn accept(
+    owner: &mut Session,
+    bytes: &[u8],
+    offset: usize,
+    out: &mut Stdout,
+    sent: &mut usize,
+) -> Result<usize, Fault> {
+    let mut fields = Fields::resume(bytes, offset);
+    let mut prefix = String::new();
+    owner.read_chunk(&mut fields, true, &mut prefix)?;
+    if !prefix.is_empty() {
+        *sent += prefix.len();
+        assert!(*sent <= bounds::MAX_REPLY);
+        out.write(prefix.as_bytes());
+    }
+    Ok(fields.field)
+}
+
+fn stream_rows(
+    reader: &mut Reader,
+    input: &mut Stdin,
+    out: &mut Stdout,
+    owner: &mut Session,
+    first: usize,
+) -> Result<(), Fault> {
+    let mut sent = 0usize;
+    let mut field = first;
+    while owner.more() {
+        let bytes = next(reader, input, field)?;
+        field = accept(owner, &bytes, field, out, &mut sent)?;
+    }
+    if reader.next(input)?.is_some() {
+        return Err(Fault {
+            at: field + 1,
+            kind: "extra",
+        });
+    }
+    let mut tail = Fields::resume(b"", field);
+    let mut complete = String::new();
+    owner.finish(&mut tail, &mut complete)?;
+    assert!(sent + complete.len() + 2 <= bounds::MAX_REPLY);
+    out.write(complete.as_bytes());
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut reader = lines::open();
+    match begin(&mut reader, &mut input) {
+        Ok((mut owner, first)) => {
+            if let Err(e) = stream_rows(&mut reader, &mut input, &mut out, &mut owner, first) {
+                out.write(format!("incomplete {} {}\n", e.at, e.kind).as_bytes());
+            }
+        }
+        Err(e) => out.write(format!("error {} {}\n", e.at, e.kind).as_bytes()),
+    }
+    out.write(b".\n");
+}

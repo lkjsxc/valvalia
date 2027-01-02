@@ -1,0 +1,115 @@
+use crate::chunks::Schedule;
+use crate::input::{Fault, Fields, Shape};
+use crate::proposal::Reply;
+use crate::protocol::{self, Refusal};
+use crate::release::Ledger;
+
+#[derive(Clone, Copy)]
+pub struct Injection {
+    pub kind: usize,
+    pub batch: usize,
+}
+
+pub fn none() -> Injection {
+    Injection { kind: 0, batch: 0 }
+}
+
+pub fn read(f: &mut Fields, s: Shape) -> Result<Injection, Fault> {
+    let kind = f.read(0, 12, "fault")?;
+    let batch = f.read(0, 2 * s.h, "batch")?;
+    Ok(Injection { kind, batch })
+}
+
+pub fn check(
+    injection: Injection,
+    plan: &Schedule,
+    s: Shape,
+    slots: usize,
+    at: usize,
+) -> Result<(), Fault> {
+    let kind = injection.kind;
+    if kind == 0 {
+        return Ok(());
+    }
+    let index = injection.batch;
+    if index >= plan.lengths.len() || (kind == 1 && slots < 2) {
+        return Err(Fault {
+            at,
+            kind: "scenario",
+        });
+    }
+    let mut first = 0usize;
+    for i in 0..index {
+        first += plan.lengths[i];
+    }
+    let end = first + plan.lengths[index];
+    let produced = end.saturating_sub(first.max(s.side() - 1));
+    let needs_one = kind == 3 || kind == 7 || kind == 8 || kind == 10;
+    if (needs_one && produced == 0) || (kind == 4 && produced < 2) {
+        return Err(Fault {
+            at,
+            kind: "scenario",
+        });
+    }
+    Ok(())
+}
+
+// Alter only the private reply set. Normal inputs and accepted state remain
+// immutable even when a row of the incoming batch would evict an old row.
+pub fn damage(replies: &mut Vec<Reply>, kind: usize, s: Shape) {
+    if kind == 1 {
+        let first = replies[0].tag.shifts;
+        replies[1].tag.shifts = first;
+    } else if kind == 2 {
+        replies[0].tag.pair += 1;
+    } else if kind == 3 {
+        replies[0].rows.pop();
+    } else if kind == 4 {
+        replies[0].rows.swap(0, 1);
+    } else if kind == 5 {
+        let old = replies[0].tag.round;
+        replies[0].tag.round = old - 1;
+    } else if kind == 6 {
+        replies[0].tag.first += 1;
+    } else if kind == 7 {
+        // Losing only the runner-up would make a tie look confident.
+        let x = s.w - s.r - 1;
+        let old = replies[0].rows[0].left[x];
+        let mut bad = crate::rank::empty();
+        if old.second.is_some() {
+            bad.first = old.first;
+        }
+        replies[0].rows[0].left[x] = bad;
+    } else if kind == 8 {
+        // The right list is ordered even if both costs are equal.
+        let old = replies[0].rows[0].right[s.r];
+        let mut bad = crate::rank::empty();
+        if old.second.is_some() {
+            bad.first = old.second;
+            bad.second = old.first;
+        }
+        replies[0].rows[0].right[s.r] = bad;
+    } else if kind == 9 {
+        replies[0].next.strips[0].history[0] += 1;
+    } else if kind == 10 {
+        let i = replies[0].rows[0].index(s.r, 0);
+        replies[0].rows[0].values[i] += 1;
+    } else if kind == 11 {
+        replies.pop();
+    } else if kind == 12 {
+        replies[0].next.work.differences += 1;
+    }
+}
+
+pub fn describe(book: &Ledger, round: usize, error: Refusal, out: &mut String) {
+    crate::reconcile::check(book.shape, &book.rows, &book.totals);
+    let oldest = book.accepted.saturating_sub(book.shape.side());
+    out.push_str(&format!(
+        "retry {} {} {} {}\n",
+        round,
+        protocol::reason(error),
+        book.accepted,
+        oldest
+    ));
+    book.totals.write(out);
+}

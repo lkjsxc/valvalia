@@ -1,0 +1,45 @@
+use crate::input::Shape;
+use crate::rolling::{self, Band};
+
+use crate::bounds::MAX_SLOTS;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Interval {
+    pub lo: usize,
+    pub hi: usize,
+}
+
+impl Interval {
+    pub fn length(&self) -> usize {
+        self.hi - self.lo
+    }
+}
+
+// Give lower slots the remainder. Excess slots get an empty interval.
+// Preserve those identities so their replies can be checked like any other.
+pub fn interval(s: Shape, slots: usize, slot: usize) -> Interval {
+    assert!(slots > 0 && slots <= MAX_SLOTS && slot < slots);
+    let count = s.d + 1;
+    let whole = count / slots;
+    let extra = count % slots;
+    let lo = whole * slot + slot.min(extra);
+    let width = if slot < extra { whole + 1 } else { whole };
+    Interval { lo, hi: lo + width }
+}
+
+pub struct State {
+    pub bands: Vec<Band>,
+}
+
+pub fn initial(s: Shape, slots: usize) -> State {
+    let mut bands = Vec::with_capacity(slots);
+    let mut covered = 0usize;
+    for slot in 0..slots {
+        let range = interval(s, slots, slot);
+        assert_eq!(range.lo, covered);
+        bands.push(rolling::begin(s, range.lo, range.hi));
+        covered = range.hi;
+    }
+    assert_eq!(covered, s.d + 1);
+    State { bands }
+}

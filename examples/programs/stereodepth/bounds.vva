@@ -1,0 +1,56 @@
+// The shape decoder first bounds w, h, the area and area*(D+1). These
+// expressions then fit even before applying the per-request budgets.
+use crate::input::Shape;
+
+pub const MAX_SLOTS: usize = 4;
+pub const MAX_REPLY: usize = 2 * 1024 * 1024;
+const MAX_PAYLOAD: usize = 4 * 1024 * 1024;
+
+pub fn candidate_bytes(s: Shape) -> usize {
+    // Each direction reserves two (shift, cost) payloads per pixel.
+    s.area() * 2 * 2 * 2 * std::mem::size_of::<usize>()
+}
+
+pub fn audit_bytes(s: Shape) -> usize {
+    // The two endpoints refer to the same cost.
+    s.area() * (s.d + 1) * std::mem::size_of::<usize>()
+}
+
+fn ring_bytes(s: Shape) -> usize {
+    // Every active shift has at most w columns of vertical totals and
+    // side horizontal rows. The fit check implies side <= h.
+    let columns = s.w * (s.d + 1);
+    (s.side() + 1) * columns * std::mem::size_of::<usize>()
+}
+
+fn scratch_bytes(s: Shape) -> usize {
+    // One strip per slot is advanced at a time. The verifier reconstructs
+    // one column of the ring. Include the two independent choice rows,
+    // working histogram, row of answers and the used flags.
+    let words = 2 * s.w * MAX_SLOTS + s.side() + 3 * s.w + s.d + 1;
+    words * std::mem::size_of::<usize>() + s.w
+}
+
+pub fn payload(s: Shape) -> usize {
+    // Include old and proposed history, dense costs in pending, assembled
+    // and retained rows, and top pairs for all slots plus the owner.
+    let images = 2 * s.area();
+    let rings = 2 * ring_bytes(s);
+    let tables = 3 * audit_bytes(s);
+    let candidates = (MAX_SLOTS + 2) * candidate_bytes(s);
+    images + rings + tables + candidates + scratch_bytes(s)
+}
+
+pub fn reply(s: Shape) -> usize {
+    // Each direction contributes at most nine bytes per edge (" 31@57375").
+    // Per pixel allow both headers, rankings, decisions and two row entries.
+    // Add room for row labels, one query, the retry and all summaries.
+    let entries = 2 * 9 * s.area() * (s.d + 1);
+    let pixels = 128 * s.area();
+    let lines = 32 * s.h;
+    entries + pixels + lines + 4096
+}
+
+pub fn fits(s: Shape) -> bool {
+    payload(s) <= MAX_PAYLOAD && reply(s) <= MAX_REPLY
+}

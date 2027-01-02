@@ -1,0 +1,111 @@
+use crate::input::Pair;
+use crate::geometry::Point;
+use crate::rank::{self, Hit, Top};
+use crate::search::Search;
+
+pub fn difference(a: u8, b: u8) -> usize {
+    let x = a as usize;
+    let y = b as usize;
+    if x >= y {
+        x - y
+    } else {
+        y - x
+    }
+}
+
+struct Window<'a> {
+    image: &'a [u8],
+    start: usize,
+    stride: usize,
+    side: usize,
+}
+
+impl<'a> Window<'a> {
+    fn at(pair: &'a Pair, p: Point) -> Window<'a> {
+        let s = pair.shape;
+        assert!(p.inside(s));
+        let start = (p.y - s.r) * s.w + (p.x - s.r);
+        let image = if p.back {
+            &pair.right[..]
+        } else {
+            &pair.left[..]
+        };
+        Window {
+            image,
+            start,
+            stride: s.w,
+            side: s.side(),
+        }
+    }
+
+    fn row(&self, i: usize) -> &[u8] {
+        let lo = self.start + i * self.stride;
+        &self.image[lo..lo + self.side]
+    }
+
+    fn last(&self) -> u8 {
+        self.row(self.side - 1)[self.side - 1]
+    }
+
+    fn first(&self) -> u8 {
+        self.image[self.start]
+    }
+
+    fn cost(&self, target: &Window) -> usize {
+        let mut sum = 0usize;
+        for row in 0..self.side {
+            let a = self.row(row);
+            let b = target.row(row);
+            for col in 0..self.side {
+                sum += difference(a[col], b[col]);
+            }
+        }
+        sum
+    }
+}
+
+pub fn score(pair: &Pair, p: Point, q: Point) -> usize {
+    let source = Window::at(pair, p);
+    let target = Window::at(pair, q);
+    let sum = source.cost(&target);
+    assert!(sum <= pair.shape.limit());
+    sum
+}
+
+pub fn best(pair: &Pair, p: Point) -> Top {
+    let mut top = rank::empty();
+    for d in p.shifts(pair.shape) {
+        let q = p.opposite(pair.shape, d);
+        top.add(Hit {
+            d,
+            cost: score(pair, p, q),
+        });
+    }
+    top
+}
+
+pub fn inspect(pair: &Pair, p: Point, out: &mut String) {
+    let s = pair.shape;
+    if !p.inside(s) {
+        out.push_str("border\n");
+        return;
+    }
+    let source = Window::at(pair, p);
+    let mut top = rank::empty();
+    for d in p.shifts(s) {
+        let q = p.opposite(s, d);
+        let target = Window::at(pair, q);
+        let cost = source.cost(&target);
+        top.add(Hit { d, cost });
+        out.push_str(&format!("{} {} {} {} ", d, cost, q.x, q.y));
+        out.push_str(&format!(
+            "{} {} {} {}\n",
+            source.first(),
+            target.first(),
+            source.last(),
+            target.last()
+        ));
+    }
+    top.write(out);
+    out.push('\n');
+}

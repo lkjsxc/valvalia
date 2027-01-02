@@ -1,0 +1,8 @@
+fn window<'a>(row: &'a Vec<usize>) -> impl Iterator<Item=&'a usize> + 'a {
+    row.iter()
+}
+fn main() {
+    let row = vec![3usize, 8];
+    let mut it = window(&row);
+    assert_eq!(*it.next().unwrap(), 3);
+}

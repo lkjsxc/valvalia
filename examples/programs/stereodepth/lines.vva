@@ -1,0 +1,64 @@
+// A bounded LF reader shared by the batch and incremental drivers. Retain
+// unread bytes when several requests arrive in the same kernel read.
+use crate::input::{Fault, LINE_LIMIT};
+
+pub struct Reader {
+    buffer: [u8; 4096],
+    cursor: usize,
+    used: usize,
+    eof: bool,
+}
+
+pub fn open() -> Reader {
+    Reader {
+        buffer: [0u8; 4096],
+        cursor: 0,
+        used: 0,
+        eof: false,
+    }
+}
+
+impl Reader {
+    fn fill(&mut self, input: &mut Stdin) -> Result<bool, Fault> {
+        if self.cursor < self.used {
+            return Ok(true);
+        }
+        if self.eof {
+            return Ok(false);
+        }
+        let Ok(n) = input.read(&mut self.buffer) else {
+            return Err(Fault {
+                kind: "read",
+                at: 0,
+            });
+        };
+        self.cursor = 0;
+        self.used = n;
+        self.eof = n == 0;
+        Ok(n != 0)
+    }
+
+    // Read past an oversized line so a subsequent complete request can
+    // still be decoded. Retain one excess byte as the rejection witness.
+    pub fn next(&mut self, input: &mut Stdin) -> Result<Option<Vec<u8>>, Fault> {
+        let mut bytes = Vec::new();
+        while self.fill(input)? {
+            let start = self.cursor;
+            while self.cursor < self.used && self.buffer[self.cursor] != b'\n' {
+                self.cursor += 1;
+            }
+            let capacity = LINE_LIMIT + 1 - bytes.len();
+            let size = capacity.min(self.cursor - start);
+            bytes.extend_from_slice(&self.buffer[start..start + size]);
+            if self.cursor != self.used {
+                self.cursor += 1;
+                return Ok(Some(bytes));
+            }
+        }
+        if bytes.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(bytes))
+        }
+    }
+}

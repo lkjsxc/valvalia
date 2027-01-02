@@ -1,0 +1,199 @@
+// One bounded line is a request. Fields are numbered from one.
+pub const LINE_LIMIT: usize = 65536;
+pub const MAX_PIXELS: usize = 4096;
+pub const MAX_CELLS: usize = 32768;
+pub const MAX_SIDE: usize = 256;
+pub const MAX_RADIUS: usize = 7;
+pub const MAX_SHIFT: usize = 31;
+
+pub struct Fault {
+    pub at: usize,
+    pub kind: &'static str,
+}
+
+struct NumberError {
+    field: usize,
+}
+
+impl From<NumberError> for Fault {
+    fn from(e: NumberError) -> Fault {
+        Fault {
+            at: e.field,
+            kind: "number",
+        }
+    }
+}
+
+pub struct Fields<'a> {
+    bytes: &'a [u8],
+    index: usize,
+    pub field: usize,
+}
+
+impl<'a> Fields<'a> {
+    pub fn new(bytes: &'a [u8]) -> Fields<'a> {
+        Fields {
+            bytes,
+            index: 0,
+            field: 0,
+        }
+    }
+
+    // Continue counting over a physical chunk boundary. A malformed sample
+    // then has the same location as in the single-line representation.
+    pub fn resume(bytes: &'a [u8], field: usize) -> Fields<'a> {
+        Fields {
+            bytes,
+            index: 0,
+            field,
+        }
+    }
+
+    fn skip(&mut self) {
+        while self.index < self.bytes.len() && self.bytes[self.index] == b' ' {
+            self.index += 1;
+        }
+    }
+
+    fn decimal(&mut self) -> Result<usize, NumberError> {
+        let mut value = 0usize;
+        while self.index < self.bytes.len() {
+            let c = self.bytes[self.index];
+            if c == b' ' {
+                break;
+            }
+            if c < b'0' || c > b'9' || value > 99999999 {
+                return Err(NumberError { field: self.field });
+            }
+            value = value * 10 + (c - b'0') as usize;
+            self.index += 1;
+        }
+        Ok(value)
+    }
+
+    pub fn read(&mut self, low: usize, high: usize, kind: &'static str) -> Result<usize, Fault> {
+        self.skip();
+        self.field += 1;
+        if self.index == self.bytes.len() {
+            return Err(Fault {
+                at: self.field,
+                kind: "missing",
+            });
+        }
+        let value = self.decimal()?;
+        if value < low || value > high {
+            return Err(Fault {
+                at: self.field,
+                kind,
+            });
+        }
+        Ok(value)
+    }
+
+    pub fn end(&mut self) -> Result<(), Fault> {
+        self.skip();
+        if self.index < self.bytes.len() {
+            return Err(Fault {
+                at: self.field + 1,
+                kind: "extra",
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Shape {
+    pub id: usize,
+    pub w: usize,
+    pub h: usize,
+    pub d: usize,
+    pub r: usize,
+    pub margin: usize,
+}
+
+impl Shape {
+    pub fn side(&self) -> usize {
+        2 * self.r + 1
+    }
+
+    pub fn area(&self) -> usize {
+        self.w * self.h
+    }
+
+    pub fn limit(&self) -> usize {
+        255 * self.side() * self.side()
+    }
+}
+
+pub fn header(fields: &mut Fields) -> Result<Shape, Fault> {
+    let id = fields.read(0, 999999999, "id")?;
+    let w = fields.read(1, MAX_SIDE, "width")?;
+    let h = fields.read(1, MAX_SIDE, "height")?;
+    // Bound operands before forming products, including the ring and audit tables.
+    if h > MAX_PIXELS / w {
+        return Err(Fault {
+            at: fields.field,
+            kind: "pixels",
+        });
+    }
+    let d = fields.read(0, MAX_SHIFT.min(w - 1), "shift")?;
+    if d + 1 > MAX_CELLS / (w * h) {
+        return Err(Fault {
+            at: fields.field,
+            kind: "cells",
+        });
+    }
+    let fit = (w.min(h) - 1) / 2;
+    let r = fields.read(0, MAX_RADIUS.min(fit), "radius")?;
+    let margin = fields.read(1, 999999999, "margin")?;
+    let shape = Shape {
+        id,
+        w,
+        h,
+        d,
+        r,
+        margin,
+    };
+    if !crate::bounds::fits(shape) {
+        return Err(Fault {
+            at: fields.field,
+            kind: "budget",
+        });
+    }
+    Ok(shape)
+}
+
+pub struct Pair {
+    pub shape: Shape,
+    pub left: Vec<u8>,
+    pub right: Vec<u8>,
+}
+
+pub fn read_row(fields: &mut Fields, w: usize, image: &mut Vec<u8>) -> Result<(), Fault> {
+    for _ in 0..w {
+        let v = fields.read(0, 255, "sample")?;
+        image.push(v as u8);
+    }
+    Ok(())
+}
+
+pub fn images(fields: &mut Fields, shape: Shape) -> Result<Pair, Fault> {
+    let mut left = Vec::with_capacity(shape.area());
+    let mut right = Vec::with_capacity(shape.area());
+    for _ in 0..shape.h {
+        read_row(fields, shape.w, &mut left)?;
+        read_row(fields, shape.w, &mut right)?;
+    }
+    fields.end()?;
+    Ok(Pair { shape, left, right })
+}
+
+pub fn describe(pair: &Pair, out: &mut String) {
+    let s = pair.shape;
+    out.push_str(&format!(
+        "pair {} {} {} {} {} {}\n",
+        s.id, s.w, s.h, s.d, s.r, s.margin
+    ));
+    out.push_str(&format!("L {:?}\nR {:?}\n", pair.left, pair.right));
+}

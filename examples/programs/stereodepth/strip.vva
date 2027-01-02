@@ -1,0 +1,122 @@
+// Horizontal index k denotes the square starting at left k+d and right k.
+// The oldest horizontal row is subtracted before its storage is reused.
+use crate::input::Shape;
+use crate::square::difference;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Work {
+    pub differences: usize,
+    pub additions: usize,
+    pub removals: usize,
+}
+
+pub fn zero() -> Work {
+    Work {
+        differences: 0,
+        additions: 0,
+        removals: 0,
+    }
+}
+
+impl Work {
+    pub fn include(&mut self, more: Work) {
+        self.differences += more.differences;
+        self.additions += more.additions;
+        self.removals += more.removals;
+    }
+}
+
+#[derive(Clone)]
+pub struct Strip {
+    pub d: usize,
+    pub rows: usize,
+    pub vertical: Vec<usize>,
+    pub history: Vec<usize>,
+}
+
+pub fn columns(s: Shape, d: usize) -> usize {
+    // Some legal D values leave no room for a full square at that shift.
+    let width = s.w - d;
+    if width < s.side() {
+        0
+    } else {
+        width + 1 - s.side()
+    }
+}
+
+pub fn new(s: Shape, d: usize) -> Strip {
+    let n = columns(s, d);
+    Strip {
+        d,
+        rows: 0,
+        vertical: vec![0usize; n],
+        history: vec![0usize; n * s.side()],
+    }
+}
+
+fn horizontal(s: Shape, d: usize, left: &[u8], right: &[u8], work: &mut Work) -> Vec<usize> {
+    let width = s.w - d;
+    let size = s.side();
+    let mut distances = Vec::with_capacity(width);
+    for k in 0..width {
+        distances.push(difference(left[k + d], right[k]));
+    }
+    work.differences += width;
+
+    let mut row = Vec::with_capacity(width - size + 1);
+    let mut sum = 0usize;
+    for k in 0..size {
+        sum += distances[k];
+    }
+    row.push(sum);
+    for k in size..width {
+        sum -= distances[k - size];
+        sum += distances[k];
+        row.push(sum);
+    }
+    work.additions += width;
+    work.removals += width - size;
+    row
+}
+
+impl Strip {
+    pub fn advance(&mut self, s: Shape, left: &[u8], right: &[u8], work: &mut Work) {
+        if s.r == 0 {
+            // A single-sample window needs neither an intermediate row
+            // nor any additions. Preserve the same retained state for retry.
+            for k in 0..self.vertical.len() {
+                let cost = difference(left[k + self.d], right[k]);
+                self.vertical[k] = cost;
+                self.history[k] = cost;
+            }
+            self.rows += 1;
+            work.differences += self.vertical.len();
+        } else {
+            self.general(s, left, right, work);
+        }
+    }
+
+    pub fn general(&mut self, s: Shape, left: &[u8], right: &[u8], work: &mut Work) {
+        let n = self.vertical.len();
+        if n > 0 {
+            let row = horizontal(s, self.d, left, right, work);
+            let base = (self.rows % s.side()) * n;
+            if self.rows >= s.side() {
+                for k in 0..n {
+                    self.vertical[k] -= self.history[base + k];
+                }
+                work.removals += n;
+            }
+            for k in 0..n {
+                self.history[base + k] = row[k];
+                self.vertical[k] += row[k];
+            }
+            work.additions += n;
+        }
+        self.rows += 1;
+    }
+
+    pub fn retained(&self) -> usize {
+        (self.vertical.len() + self.history.len()) * 8
+    }
+}

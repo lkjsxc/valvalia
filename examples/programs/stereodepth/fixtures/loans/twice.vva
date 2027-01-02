@@ -1,0 +1,6 @@
+fn main() {
+    let (worker, here) = std::task::spawn(|| 3usize, || 3usize);
+    let first = worker.join();
+    let second = worker.join();
+    assert_eq!(first + second, 6);
+}
