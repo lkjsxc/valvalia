@@ -1,0 +1,276 @@
+// Submitted evidence is untrusted. This reader imports no search module.
+// It owns a grid per live prefix and counts each unit's possible locations.
+use crate::puzzle::Puzzle;
+
+pub enum Refusal { Invalid, Limit }
+
+pub struct Report {
+    pub class: String,
+    pub grids: Vec<String>,
+}
+
+struct Cursor {
+    at: usize,
+    credits: usize,
+    node_limit: usize,
+    depth_limit: usize,
+    nodes: usize,
+    openings: usize,
+    grids: Vec<String>,
+}
+
+fn expect(c: &mut Cursor, words: &[u8], token: &str) -> Result<(), Refusal> {
+    if c.at != 0 && !crate::take(words, &mut c.at, b' ') { return Err(Refusal::Invalid); }
+    if !words[c.at..].starts_with(token.as_bytes()) { return Err(Refusal::Invalid); }
+    c.at += token.len();
+    // Reject a longer word before a child can hit its own resource limit.
+    if c.at < words.len() && words[c.at] != b' ' { return Err(Refusal::Invalid); }
+    Ok(())
+}
+
+// Choose the next smallest digit and solve the smaller sum directly.
+// At one cell the only possible digit is exactly the remaining target.
+fn possible(pool: usize, left: usize, target: usize) -> usize {
+    if left == 0 || left > pool.count_ones() as usize ||
+        target < left * (left + 1) / 2 || target > left * (19 - left) / 2 { return 0; }
+    if left == 1 { return pool & (1usize << (target - 1)); }
+    let mut result = 0usize;
+    let mut rest = pool;
+    while rest.count_ones() as usize >= left {
+        let d = rest.trailing_zeros() as usize + 1;
+        if d >= target { break; }
+        rest &= rest - 1;
+        let tail = possible(rest, left - 1, target - d);
+        if tail != 0 { result |= tail | (1usize << (d - 1)); }
+    }
+    result
+}
+
+#[derive(Clone)]
+struct Position {
+    grid: Vec<usize>,
+    unit: [usize; 27],
+    pool: Vec<usize>,
+    left: Vec<usize>,
+    sum: Vec<usize>,
+    union: Vec<usize>,
+}
+
+fn initial(p: &Puzzle) -> Position {
+    let all = (1usize << p.n) - 1;
+    let mut b = Position {
+        grid: vec![0usize; p.grid.len()], unit: [0; 27], pool: vec![all; p.cages.len()],
+        left: Vec::new(), sum: Vec::new(), union: Vec::new(),
+    };
+    for clue in &p.cages {
+        b.left.push(clue.cells.len());
+        b.sum.push(clue.target);
+        b.union.push(possible(all, clue.cells.len(), clue.target));
+    }
+    b
+}
+
+fn units(p: &Puzzle, i: usize) -> [usize; 3] {
+    let r = i / p.n;
+    let col = i % p.n;
+    [r, p.n + col, 2 * p.n + (r - r % p.side) + col / p.side]
+}
+
+fn unused(p: &Puzzle, b: &Position, i: usize) -> usize {
+    let u = units(p, i);
+    let used = b.unit[u[0]] | b.unit[u[1]] | b.unit[u[2]];
+    ((1usize << p.n) - 1) ^ used
+}
+
+fn insert(p: &Puzzle, b: &mut Position, i: usize, d: usize) {
+    let bit = 1usize << (d - 1);
+    let u = units(p, i);
+    for j in 0..3 { b.unit[u[j]] |= bit; }
+    let k = p.owner[i];
+    b.grid[i] = d;
+    b.pool[k] &= !bit;
+    b.left[k] -= 1;
+    b.sum[k] -= d;
+    b.union[k] = possible(b.pool[k], b.left[k], b.sum[k]);
+}
+
+fn describe(p: &Puzzle, b: &Position, tag: &str, prev: usize, i: usize, d: usize) -> String {
+    let k = p.owner[i];
+    let free = unused(p, b, i);
+    let support = b.union[k];
+    format!("{}/{}/{}/{}/{}/{}/{}/{}", tag, prev, i, d, free, b.sum[k], support, support & free)
+}
+
+enum Action {
+    Place(usize, usize),
+    Dead,
+    Full(String),
+    Children(usize, usize),
+}
+
+// Derive a unique expected word and consume it before acting. In particular
+// neither a submitted candidate mask nor a submitted count controls recursion.
+fn advance(p: &Puzzle, b: &Position, prev: usize, words: &[u8], c: &mut Cursor)
+           -> Result<Action, Refusal> {
+    let mut options = [0usize; 81];
+    let mut index = b.grid.len();
+    let mut min_count = 10usize;
+    for i in 0..b.grid.len() {
+        if b.grid[i] != 0 { continue; }
+        let free = unused(p, b, i);
+        let mask = free & b.union[p.owner[i]];
+        let count = mask.count_ones() as usize;
+        if count == 0 {
+            expect(c, words, &describe(p, b, "Z", prev, i, 0))?;
+            return Ok(Action::Dead);
+        }
+        if count == 1 {
+            let d = mask.trailing_zeros() as usize + 1;
+            let tag = if free.count_ones() == 1 { "N" } else { "C" };
+            expect(c, words, &describe(p, b, tag, prev, i, d))?;
+            return Ok(Action::Place(i, d));
+        }
+        if count < min_count {
+            min_count = count;
+            index = i;
+        }
+        options[i] = mask;
+    }
+    if index == b.grid.len() {
+        if crate::validator::check(p, &b.grid).is_some() { return Err(Refusal::Invalid); }
+        let mut text = String::new();
+        for &d in &b.grid { text.push((b'0' + d as u8) as char); }
+        expect(c, words, &format!("W/{}", text))?;
+        return Ok(Action::Full(text));
+    }
+
+    let mut counts = [0usize; 243];
+    let mut last = [0usize; 243];
+    for i in 0..b.grid.len() {
+        let mut bits = options[i];
+        if bits == 0 { continue; }
+        let u = units(p, i);
+        while bits != 0 {
+            let digit = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            for k in 0..3 {
+                let slot = 9 * u[k] + digit;
+                counts[slot] += 1;
+                last[slot] = i;
+            }
+        }
+    }
+    for u in 0..3 * p.n {
+        for d in 1..=p.n {
+            if b.unit[u] & (1usize << (d - 1)) != 0 { continue; }
+            let key = u * 9 + d - 1;
+            if counts[key] == 0 {
+                expect(c, words, &format!("X/{}/{}/{}", prev, u, d))?;
+                return Ok(Action::Dead);
+            }
+            if counts[key] == 1 {
+                let i = last[key];
+                let start = describe(p, b, "H", prev, i, d);
+                expect(c, words, &format!("{}/{}", start, u))?;
+                return Ok(Action::Place(i, d));
+            }
+        }
+    }
+    expect(c, words, &format!("B/{}/{}", index, options[index]))?;
+    Ok(Action::Children(index, options[index]))
+}
+
+fn subtree(p: &Puzzle, mut b: Position, depth: usize, mut prev: usize,
+           words: &[u8], c: &mut Cursor) -> Result<(), Refusal> {
+    if depth > c.depth_limit { return Err(Refusal::Limit); }
+    if c.nodes == c.credits || c.grids.len() == 2 {
+        expect(c, words, "O")?;
+        c.openings += 1;
+        return Ok(());
+    }
+    if c.nodes >= c.node_limit { return Err(Refusal::Limit); }
+    c.nodes += 1;
+    if depth == 0 {
+        for i in 0..p.grid.len() {
+            let d = p.grid[i];
+            if d == 0 { continue; }
+            let mask = unused(p, &b, i) & b.union[p.owner[i]];
+            if mask & (1usize << (d - 1)) == 0 {
+                return expect(c, words, &describe(p, &b, "G", 81, i, d));
+            }
+            insert(p, &mut b, i, d);
+        }
+    }
+    loop {
+        match advance(p, &b, prev, words, c)? {
+            Action::Place(i, d) => {
+                insert(p, &mut b, i, d);
+                prev = i;
+            }
+            Action::Dead => return Ok(()),
+            Action::Full(grid) => {
+                if !c.grids.is_empty() && c.grids[0] == grid { return Err(Refusal::Invalid); }
+                c.grids.push(grid);
+                return Ok(());
+            }
+            Action::Children(i, bits) => {
+                for d in 1..=p.n {
+                    if bits & (1usize << (d - 1)) == 0 { continue; }
+                    expect(c, words, &format!("D/{}", d))?;
+                    let mut child = b.clone();
+                    insert(p, &mut child, i, d);
+                    subtree(p, child, depth + 1, i, words, c)?;
+                }
+                return Ok(());
+            }
+        }
+    }
+}
+
+pub fn verify(case: &[u8], record: &[u8], size: usize, nodes: usize, depth: usize)
+              -> Result<Report, Refusal> {
+    if record.len() > size.min(2000000) { return Err(Refusal::Limit); }
+    if std::str::from_utf8(record).is_err() { return Err(Refusal::Invalid); }
+    let Ok((p, _)) = crate::puzzle::parse(case, None) else { return Err(Refusal::Invalid); };
+    let end = 3 + case.len();
+    if record.len() <= end || !record.starts_with(b"R1|") ||
+       &record[3..end] != case || record[end] != b'|' { return Err(Refusal::Invalid); }
+    let tail = &record[end + 1..];
+    let Some(k) = tail.iter().position(|b| *b == b'|') else { return Err(Refusal::Invalid); };
+    let claim = &tail[..k];
+    let words = &tail[k + 1..];
+    let mut c = Cursor {
+        at: 0, credits: p.limit.min(512), node_limit: nodes.min(512), depth_limit: depth.min(81),
+        nodes: 0, openings: 0, grids: Vec::new(),
+    };
+    subtree(&p, initial(&p), 0, 81, words, &mut c)?;
+    if c.at != words.len() { return Err(Refusal::Invalid); }
+    let class = if c.grids.len() == 2 { "multiple" }
+        else if c.openings != 0 { "incomplete" }
+        else if c.grids.is_empty() { "none" } else { "unique" };
+    if claim != class.as_bytes() { return Err(Refusal::Invalid); }
+    Ok(Report { class: String::from(class), grids: c.grids })
+}
+
+fn request(data: &[u8]) -> Option<String> {
+    let mut pos = 0usize;
+    let size = crate::number(data, &mut pos)?;
+    if !crate::take(data, &mut pos, b'\t') { return None; }
+    let nodes = crate::number(data, &mut pos)?;
+    if !crate::take(data, &mut pos, b'\t') { return None; }
+    let depth = crate::number(data, &mut pos)?;
+    if !crate::take(data, &mut pos, b'\t') { return None; }
+    let end = pos + data[pos..].iter().position(|b| *b == b'\t')?;
+    match verify(&data[pos..end], &data[end + 1..], size, nodes, depth) {
+        Ok(report) => Some(report.class),
+        Err(Refusal::Limit) => Some(String::from("limit")),
+        Err(Refusal::Invalid) => None,
+    }
+}
+
+pub fn check(data: &[u8]) -> String {
+    match request(data) {
+        Some(result) => result,
+        None => String::from("invalid"),
+    }
+}

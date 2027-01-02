@@ -1,0 +1,111 @@
+// Count only verified words. A pending count records how many children
+// remain for a split at this level, including the child being scanned.
+use crate::{proof, reader};
+use crate::residual::Table;
+
+fn score(text: &str) -> Option<[usize; 5]> {
+    let mut parts = text.split('|');
+    parts.next()?;
+    parts.next()?;
+    parts.next()?;
+    let body = parts.next()?;
+    let mut counts = [0usize; 5];
+    let mut depth = 0usize;
+    let mut pending = [0usize; 82];
+    for word in body.split(' ') {
+        let bytes = word.as_bytes();
+        let tag = bytes[0];
+        if tag == b'D' { continue; }
+        if tag != b'O' { counts[3] = counts[3].max(depth); }
+        if tag == b'N' { counts[0] += 1; }
+        else if tag == b'C' { counts[1] += 1; }
+        else if tag == b'H' { counts[2] += 1; }
+        else if tag == b'B' {
+            let mut at = 2usize;
+            let _cell = crate::number(bytes, &mut at)?;
+            if !crate::take(bytes, &mut at, b'/') { return None; }
+            let fanout = crate::number(bytes, &mut at)?.count_ones() as usize;
+            counts[4] = counts[4].max(fanout);
+            depth += 1;
+            pending[depth] = fanout;
+        } else {
+            while depth > 0 {
+                pending[depth] -= 1;
+                if pending[depth] > 0 { break; }
+                depth -= 1;
+            }
+        }
+    }
+    if depth != 0 { return None; }
+    Some(counts)
+}
+
+fn checked(t: &mut Table, case: &[u8]) -> Option<(String, reader::Report)> {
+    let text = proof::record(t, case)?;
+    let Ok(report) = reader::verify(case, text.as_bytes(), 2000000, 512, 81)
+        else { return None; };
+    Some((text, report))
+}
+
+pub fn record(t: &mut Table, data: &[u8]) -> Option<String> {
+    let mut at = 0usize;
+    let cap = crate::number(data, &mut at)?;
+    if cap > 8 || !crate::take(data, &mut at, b'\t') { return None; }
+    let case = &data[at..];
+    let (text, report) = checked(t, case)?;
+    let tally = score(&text)?;
+    let mut necessary = 0usize;
+    let mut unknown = false;
+    let mut redundant = false;
+    let mut trials = String::new();
+    if report.class == "unique" {
+        let mut pos = 0usize;
+        let n = crate::number(case, &mut pos)?;
+        if !crate::take(case, &mut pos, b' ') { return None; }
+        let _limit = crate::number(case, &mut pos)?;
+        if !crate::take(case, &mut pos, b' ') { return None; }
+        let mut suffix = case[pos..].to_vec();
+        for i in 0..n * n {
+            let digit = suffix[i];
+            if digit == b'.' { continue; }
+            suffix[i] = b'.';
+            let tail = String::from_utf8(suffix.clone()).unwrap();
+            suffix[i] = digit;
+            let trial = format!("{} {} {}", n, cap, tail);
+            let (evidence, result) = checked(t, trial.as_bytes())?;
+            let tag = if result.class == "multiple" {
+                necessary += 1;
+                'N'
+            } else if result.class == "unique" {
+                if result.grids[0] != report.grids[0] { return None; }
+                redundant = true;
+                'R'
+            } else if result.class == "incomplete" {
+                unknown = true;
+                'U'
+            } else { return None; };
+            trials.push_str(&format!("~{}/{}/", i, tag));
+            trials.push_str(&evidence);
+        }
+    }
+    let label = if report.class == "incomplete" { "unknown" }
+        else if report.class != "unique" { "inapplicable" }
+        else if redundant { "redundant" }
+        else if unknown { "unknown" } else { "minimal" };
+    let mut out = format!("M1~{}~{}/{}/{}/{}/{}/{}~{}~", cap,
+                          tally[0], tally[1], tally[2], tally[3], tally[4], necessary, label);
+    out.push_str(&text);
+    out.push_str(&trials);
+    if out.len() > 4000000 { return None; }
+    Some(out)
+}
+
+// Regenerate the complete canonical report from the independently bound
+// request. Only exact equality accepts the submitted report.
+pub fn check(t: &mut Table, data: &[u8]) -> Option<String> {
+    let split = data.iter().rposition(|b| *b == b'\t')?;
+    let (expected, posted) = (&data[..split], &data[split + 1..]);
+    if posted.len() > 4000000 { return None; }
+    let report = record(t, expected)?;
+    if report.as_bytes() == posted { Some(String::from("ok")) } else { None }
+}

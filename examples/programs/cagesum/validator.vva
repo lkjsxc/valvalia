@@ -1,0 +1,53 @@
+// A completed grid is checked from its literal digits. The validator never
+// observes a solver stack, a candidate set or the order of search.
+use crate::puzzle::Puzzle;
+
+pub fn check(p: &Puzzle, g: &[usize]) -> Option<String> {
+    if g.len() != p.n * p.n { return Some(crate::puzzle::shape(g.len().min(p.n * p.n))); }
+    for i in 0..g.len() {
+        if g[i] == 0 || g[i] > p.n { return Some(crate::puzzle::shape(i)); }
+    }
+    for i in 0..g.len() {
+        if p.grid[i] != 0 && p.grid[i] != g[i] { return Some(format!("given {}", i)); }
+    }
+    for phase in 0..3 {
+        let mut seen = [0usize; 9];
+        for i in 0..g.len() {
+            let r = i / p.n;
+            let c = i % p.n;
+            let unit = if phase == 0 { r } else if phase == 1 { c }
+                else { (r / p.side) * p.side + c / p.side };
+            let bit = 1usize << g[i];
+            if seen[unit] & bit != 0 {
+                let label = if phase == 0 { "row" } else if phase == 1 { "column" } else { "box" };
+                return Some(format!("{} {}", label, i));
+            }
+            seen[unit] |= bit;
+        }
+    }
+    let mut first_sum = p.cages.len();
+    for k in 0..p.cages.len() {
+        let mut used = 0usize;
+        let mut sum = 0usize;
+        for &i in &p.cages[k].cells {
+            let bit = 1usize << g[i];
+            if used & bit != 0 { return Some(format!("repeat {}", i)); }
+            used |= bit;
+            sum += g[i];
+        }
+        if sum != p.cages[k].target && first_sum == p.cages.len() { first_sum = k; }
+    }
+    if first_sum != p.cages.len() { return Some(format!("sum {}", first_sum)); }
+    None
+}
+
+pub fn reduce(data: &[u8]) -> String {
+    let Some(tab) = data.iter().position(|b| *b == b'\t') else { return crate::puzzle::shape(0); };
+    match crate::puzzle::parse(&data[..tab], Some(&data[tab + 1..])) {
+        Err(issue) => issue,
+        Ok((p, solution)) => match check(&p, &solution) {
+            Some(issue) => issue,
+            None => String::from("ok"),
+        },
+    }
+}

@@ -1,0 +1,62 @@
+// Replay one complete seeded journal and its externally supplied final
+// proof. No candidate table, proof writer or removal search is needed.
+use crate::{reader, source};
+
+fn same(report: &reader::Report, src: &source::Source) -> bool {
+    report.class == "unique" && report.grids.len() == 1 &&
+        report.grids[0].as_bytes() == &src.grid[..]
+}
+
+fn verify(case: &str, proof: &[u8]) -> Option<reader::Report> {
+    match reader::verify(case.as_bytes(), proof, 2000000, 8, 81) {
+        Ok(report) => Some(report),
+        Err(_) => None,
+    }
+}
+
+pub fn replay(data: &[u8]) -> Option<String> {
+    if data.len() > 4000064 { return None; }
+    let Ok(line) = String::from_utf8(data.to_vec()) else { return None; };
+    let mut fields = line.split('\t');
+    let width = fields.next()?;
+    let seed = fields.next()?;
+    let limit = fields.next()?;
+    let body = format!("{}\t{}\t{}", width, seed, limit);
+    let src = source::generate(body.as_bytes())?;
+    if src.limit == 0 || src.limit > 8 { return None; }
+    let journal = fields.next()?;
+    let proof = fields.next()?;
+    if fields.next().is_some() || journal.len() > 2000000 { return None; }
+    let mut entries = journal.split('~');
+    if entries.next()? != "J1" || entries.next()? != source::encode(&src) { return None; }
+    let final_case = entries.next()?;
+    let mut grid = src.grid.clone();
+    for &i in &src.order {
+        let entry = entries.next()?.as_bytes();
+        let prefix = format!("{}/", i);
+        let n = prefix.len();
+        if entry.len() <= n + 2 || !entry.starts_with(prefix.as_bytes()) ||
+            entry[n + 1] != b'/' { return None; }
+        grid[i] = b'.';
+        let trial = source::puzzle(&src, &grid);
+        let report = verify(&trial, &entry[n + 2..])?;
+        match entry[n] {
+            b'A' => if !same(&report, &src) { return None; },
+            b'R' => {
+                if report.class != "multiple" { return None; }
+                grid[i] = src.grid[i];
+            }
+            b'E' => {
+                if report.class != "incomplete" { return None; }
+                grid[i] = src.grid[i];
+            }
+            _ => return None,
+        }
+    }
+    if entries.next().is_some() || final_case != source::puzzle(&src, &grid) {
+        return None;
+    }
+    let final_report = verify(final_case, proof.as_bytes())?;
+    if !same(&final_report, &src) { return None; }
+    Some(String::from("ok"))
+}

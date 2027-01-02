@@ -1,0 +1,131 @@
+// Deterministic forced steps. Decisions are made on an unchanged state.
+// Only after recording the precondition does propagation place the digit.
+use crate::puzzle::Puzzle;
+use crate::residual::{self, Edit, State, Table};
+
+pub enum End {
+    Failure(String),
+    Winner(String),
+    Split(usize, usize),
+}
+
+enum Choice {
+    Move(usize, usize, String),
+    Stop(End),
+}
+
+fn reason(tag: &str, p: &Puzzle, s: &State, prev: usize, i: usize, d: usize) -> String {
+    let k = p.owner[i];
+    let raw = residual::raw(p, s, i);
+    format!("{}/{}/{}/{}/{}/{}/{}/{}", tag, prev, i, d, raw, s.need[k],
+            s.allowed[k], raw & s.allowed[k])
+}
+
+pub fn begin(table: &mut Table, p: &Puzzle) -> Result<State, String> {
+    let mut s = residual::blank(table, p);
+    for i in 0..p.grid.len() {
+        let d = p.grid[i];
+        if d != 0 && residual::place(table, p, &mut s, i, d).is_none() {
+            return Err(reason("G", p, &s, 81, i, d));
+        }
+    }
+    Ok(s)
+}
+
+fn member(p: &Puzzle, unit: usize, offset: usize) -> usize {
+    if unit < p.n { return unit * p.n + offset; }
+    if unit < 2 * p.n { return offset * p.n + unit - p.n; }
+    let b = unit - 2 * p.n;
+    (b / p.side * p.side + offset / p.side) * p.n + b % p.side * p.side + offset % p.side
+}
+
+fn decide(p: &Puzzle, s: &State, prev: usize) -> Option<Choice> {
+    let mut masks = [0usize; 81];
+    let mut best = s.cells.len();
+    let mut choices = 0usize;
+    for i in 0..s.cells.len() {
+        if s.cells[i] != 0 { continue; }
+        let bits = residual::mask(p, s, i);
+        if bits == 0 {
+            return Some(Choice::Stop(End::Failure(reason("Z", p, s, prev, i, 0))));
+        }
+        if bits.count_ones() == 1 {
+            let d = bits.trailing_zeros() as usize + 1;
+            let tag = if residual::raw(p, s, i) == bits { "N" } else { "C" };
+            return Some(Choice::Move(i, d, reason(tag, p, s, prev, i, d)));
+        }
+        masks[i] = bits;
+        if best == s.cells.len() || bits.count_ones() < choices.count_ones() {
+            best = i;
+            choices = bits;
+        }
+    }
+    if best == s.cells.len() {
+        if crate::validator::check(p, &s.cells).is_some() { return None; }
+        let mut grid = String::new();
+        for &d in &s.cells { grid.push((b'0' + d as u8) as char); }
+        return Some(Choice::Stop(End::Winner(grid)));
+    }
+
+    for unit in 0..3 * p.n {
+        // A placed digit needs no further location. Among missing digits,
+        // take the first with zero or one potential locations.
+        let used = if unit < p.n { s.rows[unit] }
+            else if unit < 2 * p.n { s.cols[unit - p.n] }
+            else { s.boxes[unit - 2 * p.n] };
+        let mut seen = used;
+        let mut twice = used;
+        for j in 0..p.n {
+            let bits = masks[member(p, unit, j)];
+            twice |= seen & bits;
+            seen |= bits;
+        }
+        let focus = ((1usize << p.n) - 1) & !twice;
+        if focus == 0 { continue; }
+        let d = focus.trailing_zeros() as usize + 1;
+        let bit = 1usize << (d - 1);
+        if seen & bit == 0 {
+            return Some(Choice::Stop(End::Failure(format!("X/{}/{}/{}", prev, unit, d))));
+        }
+        for j in 0..p.n {
+            let i = member(p, unit, j);
+            if masks[i] & bit != 0 {
+                let prefix = reason("H", p, s, prev, i, d);
+                return Some(Choice::Move(i, d, format!("{}/{}", prefix, unit)));
+            }
+        }
+        return None;
+    }
+    Some(Choice::Stop(End::Split(best, choices)))
+}
+
+pub fn propagate(t: &mut Table, p: &Puzzle, s: &mut State, edits: &mut Vec<Edit>,
+                 out: &mut String, mut prev: usize) -> Option<End> {
+    loop {
+        match decide(p, s, prev)? {
+            Choice::Stop(end) => return Some(end),
+            Choice::Move(i, d, text) => {
+                out.push_str(&text);
+                out.push(' ');
+                edits.push(residual::place(t, p, s, i, d)?);
+                prev = i;
+            }
+        }
+    }
+}
+
+pub fn show(t: &mut Table, data: &[u8]) -> Option<String> {
+    let Ok((p, _)) = crate::puzzle::parse(data, None) else { return None; };
+    let mut s = match begin(t, &p) {
+        Err(issue) => return Some(issue),
+        Ok(state) => state,
+    };
+    let mut text = String::new();
+    let mut edits = Vec::new();
+    match propagate(t, &p, &mut s, &mut edits, &mut text, 81)? {
+        End::Failure(issue) => text.push_str(&issue),
+        End::Winner(grid) => text.push_str(&format!("W/{}", grid)),
+        End::Split(i, bits) => text.push_str(&format!("B/{}/{}", i, bits)),
+    }
+    Some(text)
+}
