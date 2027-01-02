@@ -1,0 +1,61 @@
+// Merge sorted runs by holding just one cursor for each remaining run.
+use crate::clock::{Event, Location};
+
+struct Run {
+    at: usize,
+    stop: usize,
+}
+
+fn key(e: &Event) -> (i64, usize, usize) {
+    let tick = match e.location {
+        Location::Mapped(t, _) => t,
+        _ => i64::MAX,
+    };
+    (tick, e.device, e.ordinal)
+}
+
+fn sift(heap: &mut Vec<Run>, events: &[Event], mut parent: usize) {
+    loop {
+        let mut child = parent * 2 + 1;
+        if child >= heap.len() { return; }
+        let right = child + 1;
+        if right < heap.len() && key(&events[heap[right].at]) < key(&events[heap[child].at]) {
+            child = right;
+        }
+        if key(&events[heap[parent].at]) <= key(&events[heap[child].at]) { return; }
+        heap.swap(parent, child);
+        parent = child;
+    }
+}
+
+// Both width and the number of events are bounded by the record limit.
+pub fn order(events: &mut Vec<Event>, width: usize) {
+    if events.len() <= width {
+        events.sort_by_key(|e: &Event| key(e));
+        return;
+    }
+    let mut heap = Vec::new();
+    let mut at = 0usize;
+    while at < events.len() {
+        let stop = if at + width < events.len() { at + width } else { events.len() };
+        if stop - at > 1 {
+            events[at..stop].sort_by_key(|e: &Event| key(e));
+        }
+        heap.push(Run { at, stop });
+        at = stop;
+    }
+    let mut i = heap.len() / 2;
+    while i > 0 {
+        i -= 1;
+        sift(&mut heap, events, i);
+    }
+    let mut merged = Vec::with_capacity(events.len());
+    while !heap.is_empty() {
+        merged.push(events[heap[0].at]);
+        heap[0].at += 1;
+        if heap[0].at == heap[0].stop { heap.swap_remove(0); }
+        // Only the root changed. A surviving range advanced one element.
+        sift(&mut heap, events, 0);
+    }
+    *events = merged;
+}

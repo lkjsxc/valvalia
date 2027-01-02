@@ -1,0 +1,279 @@
+use crate::quality::{Limit, exceeds};
+
+// For 0 <= x <= width <= 2^63-1 and 0 < span <= 8*10^18,
+// return x*span/width rounded to nearest, with ties toward the later tick.
+fn offset(x: u64, span: u64, width: u64) -> u64 {
+    let mut q = 0u64;
+    let mut r = 0u64;
+    if let Some(product) = x.checked_mul(span) {
+        q = product / width;
+        r = product % width;
+    } else {
+        // q*width + r = x times the prefix of span read so far.
+        // Reduce after each addition, keeping sums below 2*width.
+        // The quotient never exceeds the prefix, hence never exceeds span.
+        let mut bit = 1u64 << 62;
+        while bit != 0 {
+            q *= 2;
+            r *= 2;
+            if r >= width { r -= width; q += 1; }
+            if span & bit != 0 {
+                r += x;
+                if r >= width { r -= width; q += 1; }
+            }
+            bit >>= 1;
+        }
+    }
+    if r >= width - r { q + 1 } else { q }
+}
+
+#[derive(Clone, Copy)]
+pub struct Anchor {
+    pub sample: u64,
+    pub tick: i64,
+    pub drift: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Location {
+    Mapped(i64, usize),
+    Before,
+    After,
+    Unanchored,
+    MissingEpoch,
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub device: usize,
+    pub ordinal: usize,
+    pub source: usize,
+    pub epoch: usize,
+    pub sample: u64,
+    pub location: Location,
+}
+
+pub const DEVICES: usize = 32;
+
+struct Epoch {
+    markers: Vec<Anchor>,
+}
+
+struct Recorder {
+    last: u64,
+    last_tick: Option<i64>,
+    epochs: Vec<Epoch>,
+}
+
+pub struct Index {
+    devices: Vec<Recorder>,
+    pub resets: usize,
+}
+
+pub enum Failure { Conflict, Clock }
+
+// The acquisition order supplies a sorted index. Only real readings may
+// start epochs. An event before the first anchor still creates an epoch.
+impl Index {
+    pub fn new() -> Self {
+        let mut devices = Vec::new();
+        for _ in 0..DEVICES {
+            devices.push(Recorder { last: 0, last_tick: None, epochs: Vec::new() });
+        }
+        Self { devices, resets: 0 }
+    }
+
+    pub fn record(&mut self, d: usize, x: u64, tick: Option<i64>) -> Result<usize, Failure> {
+        let rec = &mut self.devices[d];
+        let falling = x < rec.last;
+        if rec.epochs.is_empty() || falling {
+            rec.epochs.push(Epoch { markers: Vec::new() });
+        }
+        if falling { self.resets += 1; }
+        rec.last = x;
+        let epoch = rec.epochs.len() - 1;
+        if let Some(t) = tick {
+            let marks = &mut rec.epochs[epoch].markers;
+            if let Some(last) = marks.last() {
+                if x == last.sample {
+                    if t == last.tick { return Ok(epoch); }
+                    return Err(Failure::Conflict);
+                }
+            }
+            if let Some(prev) = rec.last_tick {
+                if t <= prev { return Err(Failure::Clock); }
+            }
+            marks.push(Anchor { sample: x, tick: t, drift: false });
+            rec.last_tick = Some(t);
+        }
+        Ok(epoch)
+    }
+
+    // A segment's quality is stored at its right marker. A new epoch
+    // starts without any predecessor slope.
+    pub fn mark(&mut self, limit: Limit) {
+        for device in &mut self.devices {
+            for epoch in &mut device.epochs {
+                let m = &mut epoch.markers;
+                for i in 2usize..m.len() {
+                    let a = m[i-2];
+                    let b = m[i-1];
+                    let c = m[i];
+                    m[i].drift = exceeds((b.tick-a.tick) as u64, b.sample-a.sample,
+                                         (c.tick-b.tick) as u64, c.sample-b.sample, limit);
+                }
+            }
+        }
+    }
+
+    // The caller names a segment of an already located point.
+    pub fn drift(&self, d: usize, epoch: usize, segment: usize) -> bool {
+        self.devices[d].epochs[epoch].markers[segment].drift
+    }
+
+    // Each flag begins at the left tick of a changed segment.
+    pub fn flags(&self) -> Vec<(usize, usize, usize, i64)> {
+        let mut flags = Vec::new();
+        for (d, device) in self.devices.iter().enumerate() {
+            for (e, epoch) in device.epochs.iter().enumerate() {
+                let m = &epoch.markers;
+                for s in 2usize..m.len() {
+                    if m[s].drift { flags.push((d, e, s, m[s-1].tick)); }
+                }
+            }
+        }
+        flags
+    }
+
+    pub fn markers(&self, d: usize, epoch: usize) -> Option<&[Anchor]> {
+        let rec = &self.devices[d];
+        if epoch >= rec.epochs.len() { return None; }
+        Some(&rec.epochs[epoch].markers[..])
+    }
+
+    pub fn locate(&self, d: usize, epoch: usize, x: u64) -> Location {
+        let Some(marks) = self.markers(d, epoch) else { return Location::MissingEpoch; };
+        if marks.is_empty() { return Location::Unanchored; }
+        if x < marks[0].sample { return Location::Before; }
+        if x > marks[marks.len()-1].sample { return Location::After; }
+        let (tick, segment) = indexed(marks, x);
+        Location::Mapped(tick, segment)
+    }
+
+    pub fn inverse(&self, d: usize, epoch: usize, low: i64, high: i64) -> SampleRange {
+        if low > high { return SampleRange::Order; }
+        let Some(m) = self.markers(d, epoch) else { return SampleRange::MissingEpoch; };
+        if m.is_empty() { return SampleRange::Unanchored; }
+        let first = bound(m, low, false);
+        let stop = bound(m, high, true);
+        if first >= stop { return SampleRange::Empty; }
+        SampleRange::Inclusive(first, stop - 1)
+    }
+}
+
+pub enum SampleRange {
+    Inclusive(u64, u64),
+    Empty,
+    Order,
+    Unanchored,
+    MissingEpoch,
+}
+
+// Search the rounded ticks. The last marker is at most 2^63-1, so one past
+// the covered domain is a representable sentinel even at the limit.
+fn bound(m: &[Anchor], target: i64, strict: bool) -> u64 {
+    let mut lo = m[0].sample;
+    let mut hi = m[m.len()-1].sample + 1;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let (t, _) = indexed(m, mid);
+        if t < target || (strict && t == target) { lo = mid + 1; } else { hi = mid; }
+    }
+    lo
+}
+
+// The caller has restricted x to a nonempty covered domain.
+fn indexed(marks: &[Anchor], x: u64) -> (i64, usize) {
+    if marks.len() == 1 { return (marks[0].tick, 0); }
+    // First right endpoint at or after x. Exact joins stay on the left.
+    let mut lo = 1usize;
+    let mut hi = marks.len() - 1;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if marks[mid].sample < x { lo = mid + 1; } else { hi = mid; }
+    }
+    (interpolate(marks[lo-1], marks[lo], x), lo)
+}
+
+pub fn interpolate(a: Anchor, b: Anchor, x: u64) -> i64 {
+    let delta = offset(x - a.sample, (b.tick - a.tick) as u64, b.sample - a.sample);
+    a.tick + delta as i64
+}
+
+#[derive(Clone, Copy)]
+pub struct Interval {
+    pub device: usize,
+    pub epoch: usize,
+    pub lo: u64,
+    pub stop_epoch: usize,
+    pub hi: u64,
+}
+
+pub enum Refusal { Reset, Order, Epoch }
+
+#[derive(Clone, Copy)]
+pub enum Coverage {
+    Segment(i64, i64, usize, bool),
+    Before,
+    After,
+    Isolated,
+    Unanchored,
+}
+
+pub struct Part {
+    pub lo: u64,
+    pub hi: u64,
+    pub coverage: Coverage,
+}
+
+impl Interval {
+    // A source unit [x, x+1) needs both endpoints. At an internal
+    // marker the following segment owns the unit starting there.
+    pub fn partition(&self, index: &Index) -> Result<Vec<Part>, Refusal> {
+        if self.epoch != self.stop_epoch { return Err(Refusal::Reset); }
+        if self.lo > self.hi { return Err(Refusal::Order); }
+        let Some(m) = index.markers(self.device, self.epoch) else { return Err(Refusal::Epoch); };
+        let mut parts = Vec::new();
+        if self.lo == self.hi { return Ok(parts); }
+        if m.len() < 2 {
+            let coverage = if m.is_empty() { Coverage::Unanchored } else { Coverage::Isolated };
+            parts.push(Part { lo: self.lo, hi: self.hi, coverage });
+            return Ok(parts);
+        }
+        let mut x = self.lo;
+        if x < m[0].sample {
+            let end = if self.hi < m[0].sample { self.hi } else { m[0].sample };
+            parts.push(Part { lo: x, hi: end, coverage: Coverage::Before });
+            x = end;
+        }
+        let mut i = 1usize;
+        let mut end = m.len();
+        while i < end {
+            let mid = i + (end - i) / 2;
+            if m[mid].sample <= x { i = mid + 1; } else { end = mid; }
+        }
+        while i < m.len() && x < self.hi {
+            let a = m[i-1];
+            let b = m[i];
+            let y = if self.hi < b.sample { self.hi } else { b.sample };
+            let coverage = Coverage::Segment(interpolate(a, b, x), interpolate(a, b, y), i, b.drift);
+            parts.push(Part { lo: x, hi: y, coverage });
+            x = y;
+            i += 1;
+        }
+        if x < self.hi {
+            parts.push(Part { lo: x, hi: self.hi, coverage: Coverage::After });
+        }
+        Ok(parts)
+    }
+}

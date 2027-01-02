@@ -1,0 +1,152 @@
+use crate::clock::{Coverage, Event, Index, Location};
+use crate::join::Join;
+use crate::quality::label;
+use crate::Query;
+use std::sha256::Sha256;
+
+pub struct Window {
+    pub lo: i64,
+    pub hi: i64,
+    pub query: Join,
+    pub cursor: String,
+}
+
+pub fn fingerprint(hash: &Sha256) -> String {
+    let alphabet = b"0123456789abcdef";
+    let bytes = hash.snapshot().finish();
+    let mut result = String::new();
+    for i in 0usize..32 {
+        result.push(alphabet[(bytes[i] >> 4u8) as usize] as char);
+        result.push(alphabet[(bytes[i] & 15u8) as usize] as char);
+    }
+    result
+}
+
+// Count eligible rows while retaining at most a single page.
+struct Page {
+    start: usize,
+    stop: usize,
+    count: usize,
+    rows: Vec<String>,
+}
+
+impl Page {
+    fn take(&mut self) -> bool {
+        let n = self.count;
+        self.count += 1;
+        self.start <= n && n < self.stop
+    }
+
+    // Skip whole Cartesian bands and only expand positions inside this page.
+    fn span(&mut self, width: usize) -> (usize, usize) {
+        let n = self.count;
+        self.count += width;
+        if self.count <= self.start || n >= self.stop { return (0, 0); }
+        let lo = if self.start > n { self.start - n } else { 0usize };
+        let hi = if self.stop < self.count { self.stop - n } else { width };
+        (lo, hi)
+    }
+}
+
+impl Window {
+    fn token(&self, id: u64, digest: &str, position: usize) -> String {
+        let q = self.query;
+        let body = format!("clocksplice-1 {} {} {} {} {} {} {} {} {}", id, digest,
+                           self.lo, self.hi, q.left, q.right, q.tolerance, q.limit, position);
+        format!("{}:{}", position, std::sha256::hex_digest(body.as_bytes()))
+    }
+
+    fn start(&self, id: u64, digest: &str) -> Option<usize> {
+        if self.cursor.as_str() == "-" { return Some(0); }
+        let (prefix, _) = self.cursor.as_str().split_once(':')?;
+        let Ok(at) = prefix.parse::<usize>() else { return None; };
+        if at == 0 || at % self.query.limit != 0 { return None; }
+        if self.cursor.as_str() != self.token(id, digest, at).as_str() { return None; }
+        Some(at)
+    }
+
+    fn contains(&self, t: i64) -> bool {
+        self.lo <= t && t < self.hi
+    }
+
+    fn scan(&self, index: &Index, events: &[Event], queries: &[Query], page: &mut Page) {
+        for e in events {
+            if let Location::Mapped(t, s) = e.location {
+                if self.contains(t) && page.take() {
+                    let flag = label(index.drift(e.device, e.epoch, s));
+                    page.rows.push(format!("event {} {} {} {} {} {} {}\n", e.device,
+                                           e.ordinal, e.epoch, e.sample, t, s, flag));
+                }
+            }
+        }
+        for (i, q) in queries.iter().enumerate() {
+            match q {
+                Query::Point(d, e, x) => {
+                    if let Location::Mapped(t, s) = index.locate(*d, *e, *x) {
+                        if self.contains(t) && page.take() {
+                            let flag = label(index.drift(*d, *e, s));
+                            page.rows.push(format!("point {} {} {} {} {} {} {}\n",
+                                                   i, *d, *e, *x, t, s, flag));
+                        }
+                    }
+                }
+                Query::Interval(range) => {
+                    if let Ok(parts) = range.partition(index) {
+                        for part in &parts {
+                            if let Coverage::Segment(a, b, s, drift) = part.coverage {
+                                let lo = if a > self.lo { a } else { self.lo };
+                                let hi = if b < self.hi { b } else { self.hi };
+                                if lo < hi && page.take() {
+                                    page.rows.push(format!("interval {} {} {} {} {} {} {}\n",
+                                        i, range.device, range.epoch, s, lo, hi, label(drift)));
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if page.count > page.stop { return; }
+        }
+        let flags = index.flags();
+        for &(d, e, s, t) in &flags {
+            if self.contains(t) && page.take() {
+                page.rows.push(format!("flag {} {} {} {}\n", d, e, s, t));
+            }
+        }
+        // A match belongs to the half-open window containing its left tick.
+        let pairs = self.query.sweep(events);
+        for band in &pairs.bands {
+            if self.contains(band.tick) {
+                let (a, b) = page.span(band.hi - band.lo);
+                for k in a..b {
+                    let n = pairs.right[band.lo+k].ordinal;
+                    page.rows.push(format!("pair {} {}\n", band.ordinal, n));
+                }
+            }
+            if page.count > page.stop { return; }
+        }
+    }
+
+    pub fn report(&self, i: usize, id: u64, digest: &str, index: &Index,
+                  events: &[Event], queries: &[Query], out: &mut Stdout) {
+        let invalid = format!("w {} invalid\n", i);
+        let Some(start) = self.start(id, digest) else {
+            out.write(invalid.as_bytes());
+            return;
+        };
+        let Some(stop) = start.checked_add(self.query.limit) else {
+            out.write(invalid.as_bytes());
+            return;
+        };
+        let mut page = Page { start, stop, count: 0, rows: Vec::new() };
+        self.scan(index, events, queries, &mut page);
+        if start != 0 && start >= page.count {
+            out.write(invalid.as_bytes());
+            return;
+        }
+        let next = if page.count > stop { self.token(id, digest, stop) } else { String::from("end") };
+        out.write(format!("w {} {} {} {}\n", i, start, page.rows.len(), next).as_bytes());
+        for row in &page.rows { out.write(row.as_bytes()); }
+    }
+}

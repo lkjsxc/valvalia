@@ -1,0 +1,63 @@
+// Slopes are positive. Compare |u/w - v/z| to p/q without rounding.
+#[derive(Clone, Copy)]
+pub struct Limit {
+    pub p: u64,
+    pub q: u64,
+}
+
+fn small(u: u64, w: u64, v: u64, z: u64, limit: Limit) -> Option<bool> {
+    let a = u.checked_mul(z)?;
+    let b = v.checked_mul(w)?;
+    let diff = if a > b { a-b } else { b-a };
+    let lhs = diff.checked_mul(limit.q)?;
+    let rhs = limit.p.checked_mul(w)?.checked_mul(z)?;
+    Some(lhs > rhs)
+}
+
+// Each triple product fits 192 bits. In base 2^16, even accumulating
+// all 64 terms in one column leaves the sum below 2^54 before carries.
+fn product(x: u64, y: u64, z: u64) -> [u64; 12] {
+    let mut columns = [0u64; 12];
+    for i in 0usize..4 {
+        let a = (x >> (16*i)) & 65535;
+        for j in 0usize..4 {
+            let b = (y >> (16*j)) & 65535;
+            for k in 0usize..4 {
+                let c = (z >> (16*k)) & 65535;
+                columns[i+j+k] += a*b*c;
+            }
+        }
+    }
+    for i in 0usize..11 {
+        let carry = columns[i] >> 16;
+        columns[i] &= 65535;
+        columns[i+1] += carry;
+    }
+    columns
+}
+
+// Track the most significant unequal word while subtracting. A final
+// borrow means the difference is negative, hence below any limit.
+fn greater(a: &[u64; 12], b: &[u64; 12], threshold: &[u64; 12]) -> bool {
+    let mut borrow = 0u64;
+    let mut above = false;
+    for i in 0usize..12 {
+        let d = a[i] + 65536 - b[i] - borrow;
+        borrow = if d < 65536 { 1 } else { 0 };
+        let digit = d & 65535;
+        if digit != threshold[i] { above = digit > threshold[i]; }
+    }
+    borrow == 0 && above
+}
+
+pub fn exceeds(u: u64, w: u64, v: u64, z: u64, limit: Limit) -> bool {
+    if let Some(answer) = small(u, w, v, z, limit) { return answer; }
+    let a = product(u, z, limit.q);
+    let b = product(v, w, limit.q);
+    let threshold = product(limit.p, w, z);
+    greater(&a, &b, &threshold) || greater(&b, &a, &threshold)
+}
+
+pub fn label(drift: bool) -> &'static str {
+    if drift { "drift" } else { "good" }
+}
