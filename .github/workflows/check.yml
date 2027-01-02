@@ -261,7 +261,9 @@ jobs:
     # A manual dispatch lets reviewers opt in on a branch without rerunning gates.
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A 49-minute seed bootstrap left only ten minutes for a review that
+    # took 12–14 minutes on recent successful runs. Both share this budget.
+    timeout-minutes: 120
     container: debian:bookworm-slim
     continue-on-error: true
     permissions:
