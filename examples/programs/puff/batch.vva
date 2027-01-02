@@ -1,0 +1,44 @@
+// Expose the C function's two length arguments, including on error.
+// A limit of u32::MAX selects a scan. Every other value selects a buffer.
+use crate::puff::puff;
+
+fn word(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+fn request(bytes: &[u8]) -> Option<(usize, Option<usize>)> {
+    if bytes.len() < 8 { return None; }
+    let size = word(bytes) as usize;
+    if size > bytes.len() - 8 { return None; }
+    let capacity = word(&bytes[4..]);
+    let limit = if capacity == u32::MAX { None } else { Some(capacity as usize) };
+    Some((size, limit))
+}
+
+pub fn run(bytes: &[u8], out: &mut Stdout) -> bool {
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let Some((size, limit)) = request(&bytes[at..]) else { return false; };
+        at += 8;
+        let r = puff(&bytes[at..at + size], limit);
+        // A positive code preserves the supplied lengths. Keep the prefix
+        // actually written separate so an erroneous partial copy is visible.
+        out.write(format!("{} {} {} {}\n", r.code, r.consumed, r.produced, r.bytes.len()).as_bytes());
+        out.write(&r.bytes);
+        at += size;
+    }
+    at != 0
+}
+
+#[test]
+fn frame_bounds() {
+    let frame = b"\x01\0\0\0\xff\xff\xff\xff\x07";
+    assert!(request(&frame[..7]).is_none());
+    assert!(request(&frame[..8]).is_none());
+    let (size, limit) = request(frame).unwrap();
+    assert_eq!(size, 1);
+    assert!(limit.is_none());
+    let (size, limit) = request(&[0u8; 8]).unwrap();
+    assert_eq!(size, 0);
+    assert_eq!(limit, Some(0));
+}

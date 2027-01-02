@@ -1,0 +1,106 @@
+// Altered source. Stdin path translated from Mark Adler's pufftest.c in zlib 1.4.
+// Copyright (C) 2002-2026 Mark Adler. See LICENSE.
+mod batch;
+mod puff;
+use puff::puff;
+
+// A successful scan tells us exactly how much input and output to lend
+// to the second pass. The caller never receives a partial expansion.
+fn inflate(source: &[u8], write: bool, errors: &mut Stderr, out: &mut Stdout) -> u8 {
+    let scan = puff(source, None);
+    if scan.code != 0 {
+        errors.write(format!("puff() failed with return code {}\n", scan.code).as_bytes());
+        return scan.code as u8;
+    }
+    errors.write(format!("puff() succeeded uncompressing {} bytes\n", scan.produced).as_bytes());
+    let unused = source.len() - scan.consumed;
+    if unused != 0 {
+        errors.write(format!("{unused} compressed bytes unused\n").as_bytes());
+    }
+    if write {
+        let result = puff(&source[..scan.consumed], Some(scan.produced));
+        if result.code != 0 || result.consumed != scan.consumed
+            || result.produced != scan.produced || result.bytes.len() != scan.produced {
+            errors.write(b"puff() disagreed with the scan\n");
+            return 4;
+        }
+        out.write(&result.bytes);
+    }
+    0
+}
+
+fn skip_count(arg: &[u8]) -> Option<usize> {
+    if arg.len() < 2 || arg[0] != b'-' || !arg[1].is_ascii_digit() { return None; }
+    let count: u32 = std::str::from_utf8(&arg[1..]).ok()?.parse().ok()?;
+    Some(count as usize)
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
+            mut errors: Stderr, mut status: ExitStatus) {
+    let args = args.args();
+    if args.len() == 1 && args[0].as_slice() == b"--batch" {
+        if let Ok(bytes) = input.read_to_end() {
+            if batch::run(&bytes, &mut out) { return; }
+        }
+        errors.write(b"invalid puff batch\n");
+        status.set_status(3);
+        return;
+    }
+    let mut skip = 0usize;
+    let mut write = false;
+    for arg in &args {
+        if arg.as_slice() == b"-w" {
+            write = true;
+        } else if let Some(n) = skip_count(arg) {
+            skip = n;
+        } else {
+            errors.write(b"invalid option ");
+            errors.write(arg);
+            errors.write(b"\n");
+            status.set_status(3);
+            return;
+        }
+    }
+    let input = input.read_to_end();
+    let bytes = match input {
+        Ok(data) if !data.is_empty() => data,
+        _ => {
+            errors.write(b"could not read <stdin>, or it was empty\n");
+            status.set_status(3);
+            return;
+        }
+    };
+    if skip >= bytes.len() {
+        errors.write(format!("skip request of {skip} leaves no input\n").as_bytes());
+        status.set_status(3);
+        return;
+    }
+    status.set_status(inflate(&bytes[skip..], write, &mut errors, &mut out));
+}
+
+#[test]
+fn skip_bytes() {
+    assert_eq!(skip_count(b"-0"), Some(0));
+    assert_eq!(skip_count(b"-010"), Some(10));
+    assert!(skip_count(b"-").is_none());
+    assert!(skip_count(b"-1x").is_none());
+    assert!(skip_count(b"-4294967296").is_none());
+}
+
+#[test]
+fn measured_slice() {
+    // Nonzero padding, a stored two-byte block and an unused byte.
+    let stream = b"\xf9\x02\x00\xfd\xffXY!";
+    let scan = puff(stream, None);
+    assert_eq!(scan.code, 0);
+    assert!(scan.bytes.is_empty());
+    assert_eq!(scan.consumed, 7);
+    assert_eq!(scan.produced, 2);
+    let exact = puff(&stream[..scan.consumed], Some(scan.produced));
+    assert_eq!(exact.code, 0);
+    assert!(exact.bytes.as_slice() == b"XY");
+    let short = puff(stream, Some(1));
+    assert!(short.code == 1 && short.consumed == 8 && short.produced == 1);
+    let truncated = puff(&stream[..6], Some(1));
+    assert!(truncated.code == 2 && truncated.consumed == 6 && truncated.produced == 1);
+}
