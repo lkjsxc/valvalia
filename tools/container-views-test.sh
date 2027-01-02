@@ -38,7 +38,8 @@ roundtrip() {
 }
 roundtrip add 3 'store-leaf 0 deref each from 1'
 roundtrip swap 43 'store-leaf 1 deref each from 0 deref each'
-roundtrip map_before_text 4 'store-leaf 0 deref field 0 each field 0 variant 1 0 field 0 from 1'
+# HashMap stores its builder first. Follow each slot's entry through Some to the key.
+roundtrip map_before_text 4 'store-leaf 0 deref field 1 each field 0 variant 1 0 field 0 from 1'
 roundtrip recursive_expr 1 'return-leaf 0 knot [0-9]+ variant 0 0 bound 0'
 unchecked() {
     local path=$cases/$1.vvair status=0
