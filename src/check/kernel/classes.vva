@@ -1060,11 +1060,13 @@ pub(super) fn read(
     }
     // Only a stored local loan or a parameter element class can supply
     // this copy. Plain entry fields still require selected_field above.
-    if sequence && !selected.iter().all(|address| match address.root {
-        Root::Local(_) => true,
-        Root::Parameter(_) => address.projections.contains(&Projection::Each),
-        _ => false,
-    }) { return Err(no_class(line)); }
+    if sequence {
+        for address in &selected {
+            if matches!(address.root, Root::Local(_)) { continue; }
+            if matches!(address.root, Root::Parameter(_)) && address.projections.contains(&Projection::Each) { continue; }
+            return Err(no_class(line));
+        }
+    }
     for address in selected {
         let mut next = if let Root::Local(local) = address.root {
             let slot = Place { local, projections: address.projections };

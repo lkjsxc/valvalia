@@ -183,7 +183,7 @@ pub(super) fn problems(program: &ir::Program, promises: Result<Promises>) -> Vec
                 writes: BTreeMap::new(), needed: Vec::new(),
             };
             if let Err(problem) = trace.check(&mut captures) { problems.push(problem); }
-            else if let Err(problem) = trace.invariant_borrows() { problems.push(problem); }
+            else if let Err(problem) = trace.invariant_borrows(&mut captures) { problems.push(problem); }
         }
         if captures.is_empty() { return problems; }
         problems.clear();
@@ -340,7 +340,7 @@ impl Trace<'_> {
     // A mutable borrow fixes the lifetimes inside its referent even
     // when it is only read. At a join, a field promise on any incoming
     // place therefore constrains every source of that same component.
-    fn invariant_borrows(&self) -> Result<()> {
+    fn invariant_borrows(&self, captures: &mut BTreeSet<(usize, usize)>) -> Result<()> {
         if let Some(named) = self.promises.named.get(&self.id) {
             for (slot, span) in named {
                 for (local, path) in self.destinations(slot.clone()) {
@@ -363,7 +363,7 @@ impl Trace<'_> {
                         if suffix.is_empty() { continue; }
                         let mut path = through.clone();
                         path.extend_from_slice(&suffix);
-                        if !self.prove((*local, path)) {
+                        if !self.prove((*local, path), captures) {
                             return Err(err(span, "E_BORROW", "all sources of a mutable borrow must keep the field's static lifetime"));
                         }
                     }
