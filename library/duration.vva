@@ -372,8 +372,8 @@ impl crate::iter::Sum<Duration> for Duration {
             seconds = seconds.checked_add(value.secs)
                 .expect("sum over duration iterator should not overflow u64::MAX");
             let part = value.nanos as u64;
-            if let Some(total) = nanos.checked_add(part) {
-                nanos = total;
+            if let Some(combined_nanos) = nanos.checked_add(part) {
+                nanos = combined_nanos;
             } else {
                 seconds = seconds.checked_add(nanos / 1000000000u64)
                     .expect("sum over duration iterator should not overflow u64::MAX");
