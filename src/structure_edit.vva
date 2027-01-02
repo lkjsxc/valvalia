@@ -20,6 +20,8 @@ pub struct Request {
     pub snapshot: String,
     pub operations: Vec<Operation>,
     pub require: Vec<Requirement>,
+    /// None selects plain editing. An empty list keeps every required claim.
+    pub claims: Option<Vec<change::Departure>>,
 }
 /// A checked-contract predicate over every checked instance of one source item.
 #[derive(Clone)]
@@ -99,11 +101,34 @@ pub(crate) fn operation(kind: &str, identity: &str, source: &str, after: &str, b
     Ok(Operation { data, kind: kind.to_string(), identity: identity.to_string(), source: source.to_string(),
         after: after.to_string(), name: String::new(), parent: String::new(), expected: String::new() })
 }
+fn parse_claims(value: &Value) -> Result<Vec<change::Departure>, String> {
+    let fields = value.as_object().ok_or_else(|| error("transaction", "REQUEST", "claims must be an object"))?;
+    let mut departures = Vec::new();
+    for (key, entries) in fields {
+        if key != "waive" { return Err(error("transaction", "REQUEST", &format!("unknown claims field {key}"))); }
+        let waivers = entries.as_array().ok_or_else(|| error("transaction", "REQUEST", "waive must be an array"))?;
+        for waiver in waivers {
+            let keys = waiver.as_object().ok_or_else(|| error("transaction", "REQUEST", "waiver must be an object"))?;
+            for (field, _) in keys {
+                if field != "claim" && field != "id" {
+                    return Err(error("transaction", "REQUEST", &format!("unknown waiver field {field}")));
+                }
+            }
+            let identity = string(waiver, "id", true)?;
+            let claim = string(waiver, "claim", true)?;
+            if !change::valid_claim(&claim) {
+                return Err(error(&identity, "REQUEST", &format!("unknown claim {claim}")));
+            }
+            departures.push(change::Departure { claim, identity });
+        }
+    }
+    Ok(departures)
+}
 pub fn parse(bytes: &[u8]) -> Result<Request, String> {
     let value = json::parse(bytes).map_err(|problem| error("transaction", "REQUEST", &problem.message))?;
     let fields = value.as_object().ok_or_else(|| error("transaction", "REQUEST", "expected an object"))?;
     for (key, _) in fields {
-        if key != "version" && key != "snapshot" && key != "operations" && key != "require" {
+        if key != "version" && key != "snapshot" && key != "operations" && key != "require" && key != "claims" {
             return Err(error("transaction", "REQUEST", &format!("unknown field {key}")));
         }
     }
@@ -114,10 +139,18 @@ pub fn parse(bytes: &[u8]) -> Result<Request, String> {
     let operations = value.get("operations").and_then(|value| value.as_array())
         .ok_or_else(|| error("transaction", "REQUEST", "operations must be an array"))?;
     if operations.is_empty() { return Err(error("transaction", "REQUEST", "no operations")); }
+    let claims = match value.get("claims") {
+        Some(field) => Some(parse_claims(field)?),
+        None => None,
+    };
     let mut parsed = Vec::new();
     for operation in operations {
         let fields = operation.as_object().ok_or_else(|| error("transaction", "REQUEST", "operation must be an object"))?;
         let kind = string(operation, "op", true)?;
+        if claims.is_some() && (!matches!(kind.as_str(), "replace-body" | "replace-item" | "insert-statements" | "add-item" | "remove-item")
+            || operation.get("projection").is_some()) {
+            return Err(error("transaction", "REQUEST", "claims require operations supported by --change"));
+        }
         for (key, _) in fields {
             if key == "projection" && kind != "add-item" {
                 return Err(error("transaction", "REQUEST", "projection is valid only on add-item"));
@@ -166,7 +199,7 @@ pub fn parse(bytes: &[u8]) -> Result<Request, String> {
             require.push(Requirement { identity, predicate });
         }
     }
-    Ok(Request { snapshot, operations: parsed, require })
+    Ok(Request { snapshot, operations: parsed, require, claims })
 }
 /// Resolve requirement selectors against the original snapshot before checking.
 pub fn select_requirements(catalog: &semantic::Catalog, require: &[Requirement]) -> Result<Vec<Requirement>, String> {

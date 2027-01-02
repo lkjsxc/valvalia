@@ -1,4 +1,4 @@
-//! The claims of a written change. Every function whose authored text the
+//! The claims of a written change or an opted-in JSON request. Every function whose authored text the
 //! change alters, and which has a body on both sides, is claimed to keep its
 //! contracts, its authority and its callers, unless the change gives a claim
 //! up in writing. Its writers are decided and printed as advice: that row
@@ -19,10 +19,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Departure {
     pub claim: String,
     pub identity: String,
-}
-
-pub fn claim(name: &str) -> bool {
-    matches!(name, "contracts" | "authority" | "callers" | "writers")
 }
 
 /// A claim whose row is printed and refuses nothing. The writer analysis has
@@ -623,7 +619,8 @@ fn plain(old: &Side<'_>, new: &Side<'_>) -> bool {
 }
 
 fn callers(old: &Side<'_>, new: &Side<'_>, before: &semantic_facts::Contracts,
-    after: &semantic_facts::Contracts, written: bool) -> (&'static str, String) {
+    after: &semantic_facts::Contracts, written: bool,
+    witness: &mut Option<(String, String)>) -> (&'static str, String) {
     let (word, detail) = semantic_facts::require_paired("same-signature", before, after, &old.names, &new.names);
     if word != "PROVEN" {
         // A type the signature names may have changed under its name. When the
@@ -646,8 +643,10 @@ fn callers(old: &Side<'_>, new: &Side<'_>, before: &semantic_facts::Contracts,
         if !ir::same_spec_clauses(&parent.requires, &candidate.requires) {
             match implied(old.program, parent, &parent.requires, &candidate.requires) {
                 Ok(()) => {}
-                Err((true, values)) => return ("REFUTED", format!("instance={} changed=requires lost-input={}",
-                    semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&values))),
+                Err((true, values)) => {
+                    *witness = Some(("lost-input".to_string(), values));
+                    return ("REFUTED", format!("instance={} changed=requires", semantic::quote(old.names.get(id).unwrap_or(id))));
+                }
                 Err((false, reason)) => if undecided.is_empty() {
                     undecided = format!("instance={} changed=requires {reason}", semantic::quote(old.names.get(id).unwrap_or(id)));
                 },
@@ -658,8 +657,10 @@ fn callers(old: &Side<'_>, new: &Side<'_>, before: &semantic_facts::Contracts,
             premise.extend_from_slice(&candidate.ensures);
             match implied(old.program, parent, &premise, &parent.ensures) {
                 Ok(()) => {}
-                Err((true, values)) => return ("REFUTED", format!("instance={} changed=ensures lost-promise={}",
-                    semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&values))),
+                Err((true, values)) => {
+                    *witness = Some(("lost-promise".to_string(), values));
+                    return ("REFUTED", format!("instance={} changed=ensures", semantic::quote(old.names.get(id).unwrap_or(id))));
+                }
                 Err((false, reason)) => if undecided.is_empty() {
                     undecided = format!("instance={} changed=ensures {reason}", semantic::quote(old.names.get(id).unwrap_or(id)));
                 },
@@ -726,13 +727,61 @@ fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
     ("PROVEN", format!("instances={} names={compared}", old.instances.len()))
 }
 
+/// Both reports and the publication decision read the same row. Keep the
+/// counterexample separate so a client never has to parse diagnostic text.
+struct Decision<'a> {
+    subject: &'a str,
+    name: &'a str,
+    obligation: &'a str,
+    verdict: &'a str,
+    detail: String,
+    witness: Option<(String, String)>,
+}
+
+fn blocks(row: &Decision<'_>) -> bool {
+    row.obligation == "keeps" && row.verdict != "PROVEN"
+}
+
+fn instances(names: &BTreeMap<String, String>) -> String {
+    let mut list = String::from("[");
+    for (_, id) in names {
+        if list.len() > 1usize { list.push(','); }
+        list.push_str(&semantic::quote(id));
+    }
+    list.push(']');
+    list
+}
+
+fn render(report: &mut String, row: &Decision<'_>, parent: &Side<'_>, candidate: &Side<'_>, json: bool) {
+    let asks = if row.name == "callers" { "allowed-before=>allowed-now,promised-before=>promised-now" } else { "" };
+    let subject = semantic::quote(row.subject);
+    report.push_str(&format!("claim {subject} {}={} verdict={} level=checked-ir", row.obligation, row.name, row.verdict));
+    if !asks.is_empty() { report.push_str(&format!(" asks={asks}")); }
+    report.push(' ');
+    report.push_str(&row.detail);
+    if let Some((kind, values)) = &row.witness {
+        report.push_str(&format!(" {kind}={}", semantic::quote(values)));
+    }
+    report.push('\n');
+    if !json { return; }
+    report.push_str(&format!("claim-json {{\"version\":1,\"subject\":{subject},\"claim\":{},\"obligation\":{},\"verdict\":{},\"blocks\":{}",
+        semantic::quote(row.name), semantic::quote(row.obligation), semantic::quote(row.verdict), blocks(row)));
+    report.push_str(&format!(",\"before\":{},\"after\":{},\"detail\":{}", instances(&parent.names), instances(&candidate.names),
+        semantic::quote(&row.detail)));
+    if !asks.is_empty() { report.push_str(&format!(",\"asks\":{}", semantic::quote(asks))); }
+    if let Some((kind, values)) = &row.witness {
+        report.push_str(&format!(",\"{kind}\":{}", semantic::quote(values)));
+    }
+    report.push_str("}\n");
+}
+
 /// The account, then one row per claim of every function it pairs or cannot
 /// match, and the lines that would give up each kept claim that is not PROVEN.
 /// A claim given up is still decided. An advised claim asks for no line; the
 /// report ends by counting the advised rows that are not PROVEN.
 pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     after: &semantic::Catalog, new: &crate::check::CheckedProgram, places: &super::places::Places,
-    departures: &[Departure]) -> Result<(String, String), String> {
+    departures: &[Departure], json: bool) -> Result<(String, String), String> {
     let (lines, functions) = account(before, after, places);
     let mut report = lines;
     let mut given: BTreeSet<(String, String)> = BTreeSet::new();
@@ -765,20 +814,20 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
         };
         for index in 0usize..4usize {
             let name = match index { 0usize => "contracts", 1usize => "authority", 2usize => "callers", _ => "writers" };
+            let mut witness = None;
             let (verdict, detail) = if !uncovered.is_empty() { ("UNDECIDED", uncovered.clone()) }
                 else if name == "contracts" { contracts(&parent, &candidate, &old_contracts, &new_contracts) }
                 else if name == "authority" { authority(&parent, &candidate, &old_effects, &new_effects) }
-                else if name == "callers" { callers(&parent, &candidate, &old_contracts, &new_contracts, written) }
+                else if name == "callers" { callers(&parent, &candidate, &old_contracts, &new_contracts, written, &mut witness) }
                 else { writers(&parent, &candidate) };
-            let kept = !given.contains(&(identity.clone(), name.to_string()));
-            // The direction asked: the opposite of `certificate --policy`.
-            let asks = if name == "callers" { " asks=allowed-before=>allowed-now,promised-before=>promised-now" } else { "" };
-            let stands = if !kept { "gives-up" } else if advised(name) { "advises" } else { "keeps" };
-            report.push_str(&format!("claim {} {stands}={name} verdict={verdict} level=checked-ir{asks} {detail}\n",
-                semantic::quote(identity)));
-            if kept && verdict != "PROVEN" {
-                if advised(name) { noted += 1usize; }
-                else { missing.push_str(&format!("\nchanges {name} of {}", spelled(identity))); }
+            let obligation = if given.contains(&(identity.clone(), name.to_string())) { "gives-up" }
+                else if advised(name) { "advises" } else { "keeps" };
+            let row = Decision { subject: identity, name, obligation, verdict, detail, witness };
+            render(&mut report, &row, &parent, &candidate, json);
+            if blocks(&row) {
+                missing.push_str(&format!("\nchanges {name} of {}", spelled(identity)));
+            } else if row.obligation == "advises" && row.verdict != "PROVEN" {
+                noted += 1usize;
             }
         }
     }
@@ -790,8 +839,9 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
 /// an advised one does not.
 pub fn decide(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     after: &semantic::Catalog, new: &crate::check::CheckedProgram, places: &super::places::Places,
-    departures: &[Departure]) -> Result<String, String> {
-    let (report, missing) = rows(before, old, after, new, places, departures)?;
+    departures: &[Departure], json: bool) -> Result<String, String> {
+    let (report, missing) = rows(before, old, after, new, places, departures, json)?;
     if missing.is_empty() { return Ok(report); }
+    if json { return Err(format!("transaction E_EDIT_CLAIM a claim this request keeps is not PROVEN; no source was published\n{report}")); }
     Err(format!("transaction E_EDIT_CLAIM a claim this change keeps is not PROVEN; no source was published\n{report}To give a claim up, add its line to the change:{missing}"))
 }

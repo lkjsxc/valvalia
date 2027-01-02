@@ -110,6 +110,28 @@ Each process writes its own `OUTPUT.samples.PID` file, with a twenty-digit PID.
 Use `valvalia profile SAMPLE_FILE` for a compact report of self and inclusive
 function samples. Profiling needs no external profiler or symbol/debug package.
 
+### Preview a change that affects callers
+
+The [scheduler](examples/schedule_units/planner.vva) accepts capacities of
+at least one. Save the [example JSON request](docs/structure.md#preservation-claims-in-json)
+as `target/capacity.json` and run it from the checkout.
+
+```sh
+target/valvalia edit whole.vva --source-dir examples/schedule_units \
+    --request target/capacity.json --dry-run
+```
+
+Try both guards in the request. It waives only graph identity for
+`planner::effort_days`. Both versions compile.
+
+| New guard | Result for existing callers |
+| --- | --- |
+| `capacity > 0usize` | Passes. Every positive capacity still works. |
+| `capacity >= 2usize` | Refused. The old contract allowed `effort=1 capacity=1`. |
+
+The lost input shows which promise changed. Whether a running program
+reaches that call is a separate question.
+
 ## Program directories
 
 A directory's `program.vva` is the reviewed invocation. It contains existing

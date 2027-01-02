@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The written change: `valvalia edit --change`, the three claims it keeps and
-# the writers row it prints as advice. Every expected row below is authored by
+# Written changes and JSON requests that opt in, the three claims they keep and
+# the writers row they print as advice. Every expected row below is authored by
 # hand from the source beside it, not produced by the engine. A fault that is
 # refused, or that the advice finds, comes with the nearby valid change that passes.
 set -euo pipefail
@@ -113,6 +113,73 @@ apply() {
     cases=$((cases + 1))
     printf 'ok change %s applied\n' "$name"
 }
+# Decode the machine rows independently and compare them to the same authored
+# expectations as the written change. Each pair alters one function.
+json_rows() {
+    perl -MJSON::PP - "$1" "$2" <<'PERL'
+use strict;
+use warnings;
+my ($file, $instance) = @ARGV;
+open my $input, '<', $file or die $!;
+my $json = JSON::PP->new->canonical;
+my $expected = $json->encode(length($instance) ? [$instance] : []);
+while (<$input>) {
+    next unless s/^claim-json //;
+    my $row = decode_json($_);
+    die "wrong version" unless $row->{version} == 1;
+    for my $side (qw(before after)) {
+        die "wrong checked instances" unless $json->encode($row->{$side}) eq $expected;
+    }
+    my $block = $row->{obligation} eq 'keeps' && $row->{verdict} ne 'PROVEN';
+    die "wrong publication decision" unless $json->encode($row->{blocks}) eq ($block ? 'true' : 'false');
+    print "claim ", $json->encode($row->{subject}), " $row->{obligation}=$row->{claim} verdict=$row->{verdict} level=checked-ir";
+    print " asks=$row->{asks}" if exists $row->{asks};
+    print " $row->{detail}";
+    for my $key (qw(lost-input lost-promise)) {
+        print " $key=", $json->encode($row->{$key}) if exists $row->{$key};
+    }
+    print "\n";
+}
+PERL
+}
+# Preview and apply the same request on identical copies including writer state.
+# Leave the applied tree available for independent observation.
+json_pair() {
+    local outcome=$1 instance=$2 original=$directory mode file
+    shift 2
+    state > "$fixture/before"
+    for mode in preview publish; do
+        directory="$fixture/$name-$mode"
+        cp -a "$original" "$directory"
+        state > "$fixture/pair.state"
+        cmp "$fixture/before" "$fixture/pair.state" || fail 'different starting state'
+        local args=(--dry-run)
+        if [[ $mode == publish ]]; then args=(--store-key "$fixture/key"); fi
+        if edit "${args[@]}"; then
+            [[ $outcome == accept ]] || fail 'claims did not block publication'
+            file="$fixture/out"
+            grep -q "mode=$([[ $mode == preview ]] && echo dry-run || echo apply)$" "$file" || fail 'wrong mode'
+        else
+            [[ $outcome == refuse && ! -s "$fixture/out" ]] || fail 'unexpected refusal'
+            file="$fixture/error"
+            grep -Fq 'E_EDIT_CLAIM' "$file" || fail 'wrong refusal'
+        fi
+        claims "$file" "$@" || fail 'wrong claim rows'
+        json_rows "$file" "$instance" > "$fixture/decoded" || fail 'invalid claim JSON'
+        cmp "$fixture/expected" "$fixture/decoded" || fail 'wrong JSON decisions'
+        advice "$file" "$@" || fail 'wrong advice'
+        state > "$fixture/after"
+        if [[ $mode == preview || $outcome == refuse ]]; then
+            cmp "$fixture/before" "$fixture/after" || fail 'source or writer state changed'
+        else
+            ! cmp -s "$fixture/before" "$fixture/after" || fail 'no change published'
+        fi
+        cases=$((cases + 1))
+        printf 'ok change %s %s %s\n' "$name" "$mode" "$outcome"
+    done
+    directory=$original
+}
+
 asks='asks=allowed-before=>allowed-now,promised-before=>promised-now'
 proven() {
     printf 'claim "%s" keeps=contracts verdict=PROVEN level=checked-ir instances=1\n' "$1"
@@ -200,6 +267,17 @@ request p1-json <<'JSON'
 {"version":1,"operations":[{"op":"replace-body","id":"longest","source":"{\n    let mut best = 0usize;\n    for line in &report.lines {\n        if line.len() > best { let best = line.len(); }\n    }\n    best\n}"}]}
 JSON
 accept
+request p1-claims < <(sed 's/"operations"/"claims":{},"operations"/' "$fixture/p1-json.json")
+json_pair accept ir:longest "${kept[@]}" "claim \"value@longest\" advises=writers $lost"
+for engine in interpreter native; do
+    for side in preview publish; do
+        width=20
+        if [[ $side == publish ]]; then width=0; fi
+        actual=$("$compiler" run main.vva --source-dir "$fixture/p1-claims-$side" "${libraries[@]}" --no-store --engine "$engine")
+        [[ $actual == "2 lines, widest $width" ]] || fail "unexpected $engine result $actual"
+    done
+done
+
 # Applied, the written fault is published, with its row and the advice line.
 change p1-shadow-applied < <(shadow '')
 apply
@@ -248,6 +326,18 @@ request p2-json <<'JSON'
 {"version":1,"operations":[{"op":"replace-item","id":"planner::effort_days","source":"#[authority()]\n#[requires(capacity >= 2usize)]\n#[requires(effort >= 1usize)]\n#[ensures(result >= 1usize)]\npub fn effort_days(effort: usize, capacity: usize) -> usize {\n    (effort - 1usize) / capacity + 1usize\n}"}]}
 JSON
 accept
+
+# Waiving graph identity alone keeps caller compatibility compulsory.
+waiver='"claims":{"waive":[{"claim":"contracts","id":"planner::effort_days"}]}'
+request p2-stricter < <(sed "s/\"operations\"/$waiver,\"operations\"/" "$fixture/p2-json.json")
+json_pair refuse ir:planner::effort_days "claim \"$days\" gives-up=contracts $changed" "${rest[@]}"
+request p2-equivalent < <(sed 's/capacity >= 2usize/capacity > 0usize/' "$fixture/p2-stricter.json")
+json_pair accept ir:planner::effort_days "claim \"$days\" gives-up=contracts $changed" "${rest[0]}" \
+    "claim \"$days\" keeps=callers verdict=PROVEN level=checked-ir $asks instances=1" "${rest[2]}"
+grep -Fq '#[requires(capacity > 0usize)]' "$fixture/p2-equivalent-publish/planner.vva" || fail 'wrong guard published'
+# Explicit requirements are independent and still run first.
+request p2-require < <(sed 's/"operations"/"require":[{"id":"planner::effort_days","predicate":"contracts-unchanged"}],"operations"/' "$fixture/p2-equivalent.json")
+refuse E_EDIT_REQUIRE 'contracts-unchanged'
 
 # 3. Which writes feed the result, over loops, exits and branches. Replacing
 # each body by a constant loses every feeding write, so the rows list them.
@@ -1294,6 +1384,18 @@ refuse E_EDIT_CLAIM 'no source was published' \
     'claim "value@step" gives-up=contracts verdict=REFUTED level=checked-ir instance="ir:step" changed=ensures' "${step_rest[0]}" \
     'claim "value@step" keeps=callers verdict=REFUTED level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instance="ir:step" changed=ensures lost-promise="n=2 result=0"' "${step_rest[2]}" \
     -- 'changes callers of value@step'
+# A weaker promise carries an independent result witness. Giving up the
+# callers claim explicitly changes only its obligation and publication.
+request promise-claims <<'JSON'
+{"version":1,"claims":{"waive":[{"claim":"contracts","id":"step"}]},"operations":[{"op":"replace-item","id":"step","source":"#[requires(n >= 2)]\n#[ensures(result >= 0)]\nfn step(n: i64) -> i64 { n - 1i64 }"}]}
+JSON
+weaker='instance="ir:step" changed=ensures'
+json_pair refuse ir:step "claim \"value@step\" gives-up=contracts verdict=REFUTED level=checked-ir $weaker" "${step_rest[0]}" \
+    "claim \"value@step\" keeps=callers verdict=REFUTED level=checked-ir $asks $weaker lost-promise=\"n=2 result=0\"" "${step_rest[2]}"
+request promise-waived < <(sed 's/"waive":\[/"waive":[{"claim":"callers","id":"step"},/' "$fixture/promise-claims.json")
+json_pair accept ir:step "claim \"value@step\" gives-up=contracts verdict=REFUTED level=checked-ir $weaker" "${step_rest[0]}" \
+    "claim \"value@step\" gives-up=callers verdict=REFUTED level=checked-ir $asks $weaker lost-promise=\"n=2 result=0\"" "${step_rest[2]}"
+
 # A departure must name a function the change alters, once.
 change promises-unaltered < <({ promise 'serve one too' 'n >= 1' 'result >= 1' $'changes contracts of step\n'; echo 'changes callers of main'; })
 refuse E_EDIT_CHANGE 'names no function with a body whose text this change alters'
@@ -1310,6 +1412,23 @@ for kind in contracts authority callers writers; do
 done
 refuse E_EDIT_CLAIM 'no source was published' "${undecided[@]}" -- 'changes contracts of value@spare' \
     'changes authority of value@spare' 'changes callers of value@spare'
+request spare-claims <<'JSON'
+{"version":1,"claims":{},"operations":[{"op":"replace-body","id":"spare","source":"{ let kept = value; kept }"}]}
+JSON
+json_pair refuse '' "${undecided[@]}"
+request spare-duplicate < <(sed 's/"claims":{}/"claims":{"waive":[{"claim":"callers","id":"spare"},{"claim":"callers","id":"value@spare"}]}/' "$fixture/spare-claims.json")
+refuse E_EDIT_CHANGE 'is written twice'
+request spare-unchanged < <(sed 's/"claims":{}/"claims":{"waive":[{"claim":"callers","id":"main"}]}/' "$fixture/spare-claims.json")
+refuse E_EDIT_CHANGE 'names no function with a body whose text this change alters'
+request spare-unknown < <(sed 's/"callers"/"caller"/' "$fixture/spare-unchanged.json")
+refuse E_EDIT_REQUEST 'unknown claim caller'
+request spare-invalid < <(sed 's/"claims":{}/"claims":false/' "$fixture/spare-claims.json")
+refuse E_EDIT_REQUEST 'claims must be an object'
+request spare-rename <<'JSON'
+{"version":1,"claims":{},"operations":[{"op":"rename","id":"spare","name":"other"}]}
+JSON
+refuse E_EDIT_REQUEST 'claims require operations supported by --change'
+
 # A changed signature leaves the callers claim undecided; the caller is altered in the same change.
 change promises-signature <<'CHANGE'
 change "a second argument"
@@ -1667,5 +1786,5 @@ request library-require <<'JSON'
 JSON
 accept
 validation all
-printf 'ok change cases=%s; expected=88 %s\n' "$cases" "$([[ $cases == 88 ]] && echo complete || echo partial)"
-[[ $cases == 88 ]]
+printf 'ok change cases=%s; expected=106 %s\n' "$cases" "$([[ $cases == 106 ]] && echo complete || echo partial)"
+[[ $cases == 106 ]]

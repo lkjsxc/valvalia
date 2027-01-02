@@ -200,6 +200,8 @@
   [Checked editing](structure.md#inspecting-function-specifications)
 - A [written change](structure.md#a-written-change-and-its-claims) keeps the contracts, authority
   and callers of every function it alters unless it gives one up in writing.
+  [JSON requests](structure.md#preservation-claims-in-json) can opt in with
+  `"claims": {}` and receive each decision as versioned JSON.
   [The change test](../tools/structure-change-test.sh) refuses a tightened precondition with the
   lost input and passes the nearby valid change.
   Before any claim the reply accounts for every function the change touched: paired, not matched

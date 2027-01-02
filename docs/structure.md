@@ -549,6 +549,45 @@ result types changed. `VIOLATED` and `UNKNOWN` refuse with `E_EDIT_REQUIRE`
 before publication and preserve source and writer state.
 See [the require test](../tools/structure-require-test.sh).
 
+### Preservation claims in JSON
+
+In a version 1 request, add `"claims": {}` to keep the same claims as a
+[written change](#a-written-change-and-its-claims). Omitting the field
+leaves the request subject to its explicit `require` predicates and the usual
+transaction checks. When both are present, `require` runs first. A waiver
+cannot override a failed predicate.
+
+For example, this request changes the graph of a precondition and explicitly
+gives up graph identity for one function. The function must still serve its
+old callers and keep its authority.
+
+```json
+{
+  "version": 1,
+  "claims": {"waive": [{"claim": "contracts", "id": "planner::effort_days"}]},
+  "operations": [{
+    "op": "replace-item",
+    "id": "planner::effort_days",
+    "source": "#[authority()]\n#[requires(capacity > 0usize)]\n#[requires(effort >= 1usize)]\n#[ensures(result >= 1usize)]\npub fn effort_days(effort: usize, capacity: usize) -> usize {\n    (effort - 1usize) / capacity + 1usize\n}"
+  }]
+}
+```
+
+Use `replace-body`, `replace-item`, `insert-statements`, `add-item` without
+`projection`, or `remove-item`. Other operations and `--join-evidence-v1`
+refuse in this mode. Each optional `waive` entry names a claim and selects
+one altered function in the parent. Unknown claims, repeated waivers
+(including aliases) and waivers for unaltered functions refuse.
+
+Each text claim is followed by a line starting with `claim-json`, a space
+and one JSON object. Read stdout on success and stderr on `E_EDIT_CLAIM`.
+Version 1 includes `subject` (parent identity), `claim`, `before` and `after`
+(checked instance IDs), `obligation` (`keeps`, `gives-up` or `advises`),
+`verdict`, `detail` and a Boolean `blocks` for that claim alone. A caller row
+includes `asks` and, when found, `lost-input` or `lost-promise` with slot values.
+Check the command status for the transaction outcome. An earlier failure,
+such as an invalid candidate, can prevent the comparison altogether.
+
 ### A written change and its claims
 
 `--change FILE` takes the same operations as text. Source stands in braces as
@@ -578,11 +617,11 @@ file names it too (`library/sequence.vva`). The path is the compiler's own
 spelling of the file or ends it at a directory boundary, and must select one
 loaded module. One `add-item` may hold several items.
 
-**Every function whose text a written change alters, and which has a body
-before and after, is claimed to keep three things: its contracts, its
-authority and its callers. A fourth, its writers, is decided and printed as
-advice and refuses nothing.** A JSON request and `--against` claim nothing. A
-function that a `macro_rules!` invocation generates counts when its generated
+**Written changes and JSON requests with `claims` keep the contracts,
+authority and callers of every function whose text changes and which has a
+body on both sides. The writers claim is advice and refuses nothing.**
+Plain JSON requests and `--against` make no automatic claims.
+A function that a `macro_rules!` invocation generates counts when its generated
 body or signature differs; a derived function does not. A function is paired by its identity. A function declared
 inside a block is not, because its identity counts the blocks above it: it is
 paired by the item it stands in, its name and its place among the functions
@@ -702,8 +741,8 @@ signature, an implication with neither proof nor refuting values, an inner
 function that cannot be paired, and a changed number of closures.
 
 A kept claim that is anything but `PROVEN` refuses with `E_EDIT_CLAIM` before
-publication, keeps source and writer state, and prints the line that gives the
-claim up:
+publication and keeps source and writer state. For a written change, the
+refusal prints the line that gives the claim up.
 
 ```
 changes callers of value@planner::effort_days
@@ -834,7 +873,7 @@ rename/move subset, the candidate and any replay target all use every library
 body, and the report states `library-validation=all` alone. That is the case
 for a rename or move, `--against`, `--evidence`, a `require` entry, an
 operation on a function with a body and no checked instance in the original,
-and a written change whose altered function has not the same, non-empty set
+and an edit with claims whose altered function lacks the same nonempty set
 of checked instances on both sides. Either way the writer lock, the parsed
 request and the pinned source read sets are retained, and a changed file is
 read only through the names the original pinned. A program transaction states

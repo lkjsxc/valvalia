@@ -21,7 +21,10 @@ pub struct Departure {
 pub struct Change {
     pub title: String,
     pub request: Request,
-    pub departures: Vec<Departure>,
+}
+
+pub(super) fn valid_claim(name: &str) -> bool {
+    matches!(name, "contracts" | "authority" | "callers" | "writers")
 }
 
 struct Reader<'a> {
@@ -249,7 +252,7 @@ pub fn parse(bytes: &[u8]) -> Result<Change, String> {
             reader.space();
             let start = reader.at;
             let claim = reader.word();
-            if !matches!(claim.as_str(), "contracts" | "authority" | "callers" | "writers") {
+            if !valid_claim(&claim) {
                 return Err(fault(text, start, "expected `changes contracts|authority|callers|writers of ID`"));
             }
             reader.expect("of")?;
@@ -260,5 +263,5 @@ pub fn parse(bytes: &[u8]) -> Result<Change, String> {
         }
     }
     if operations.is_empty() { return Err(fault(text, text.len(), "the change has no operation")); }
-    Ok(Change { title, request: Request { snapshot: String::new(), operations, require: Vec::new() }, departures })
+    Ok(Change { title, request: Request { snapshot: String::new(), operations, require: Vec::new(), claims: Some(departures) } })
 }

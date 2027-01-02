@@ -293,7 +293,7 @@ fn compare(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8
         let none: [meaning::claims::Departure; 0] = [];
         let places = meaning::places::places(&old_catalog, &before.source_inputs, &new_catalog, &after.source_inputs);
         let (rows, missing) = meaning::claims::rows(&old_catalog, old.original().checked(),
-            &new_catalog, new.original().checked(), &places, &none)?;
+            &new_catalog, new.original().checked(), &places, &none, false)?;
         out.push_str(&rows);
         if !missing.is_empty() { out.push_str(&missing[1usize..]); out.push('\n'); }
     }
@@ -517,15 +517,17 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
 /// body whenever a library file changes. None asks for that attempt.
 fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mut Option<structure_write::Writer>,
     scope: &str, raw: &[u8], whole: bool) -> Result<Option<u8>, String> {
-    // A written change carries claims; a JSON request and a desired tree claim nothing.
-    let mut written: Option<(String, Vec<structure_edit::change::Departure>)> = None;
+    let mut title = String::new();
     let mut operations = if !request.change.is_empty() {
-        let structure_edit::change::Change { title, request: parsed, departures } = structure_edit::change::parse(raw)?;
-        written = Some((title, departures));
+        let structure_edit::change::Change { title: name, request: parsed } = structure_edit::change::parse(raw)?;
+        title = name;
         parsed
     } else if request.against.is_empty() {
         structure_edit::parse(raw)?
-    } else { structure_edit::Request { snapshot: String::new(), operations: Vec::new(), require: Vec::new() } };
+    } else { structure_edit::Request { snapshot: String::new(), operations: Vec::new(), require: Vec::new(), claims: None } };
+    if operations.claims.is_some() && request.evidence {
+        return Err("E_USAGE --join-evidence-v1 cannot report claims".to_string());
+    }
     let requirements = operations.require.clone();
     let mut desired_identity = String::new();
     let mut desired_read: Option<Memo> = None;
@@ -580,7 +582,7 @@ fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mu
     }
     let required = structure_edit::select_requirements(&old_catalog, &requirements)?;
     let mut departures: Vec<meaning::claims::Departure> = Vec::new();
-    if let Some((_, given)) = &written {
+    if let Some(given) = &operations.claims {
         for departure in given {
             departures.push(meaning::claims::Departure { claim: departure.claim.clone(),
                 identity: old_catalog.select(&departure.identity, "EDIT")? });
@@ -602,7 +604,7 @@ fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mu
     };
     let original_identity = meaning::identity(old.original().checked());
     if !preserving.is_empty() && preserving.len() != operations.operations.len() {
-        let preserving_request = structure_edit::Request { snapshot: operations.snapshot.clone(), operations: preserving.clone(), require: Vec::new() };
+        let preserving_request = structure_edit::Request { snapshot: operations.snapshot.clone(), operations: preserving.clone(), require: Vec::new(), claims: None };
         let preserving_draft = structure_edit::plan(&old_catalog, &before.source_inputs, &preserving_request)?;
         let mut proof_options = active_options.clone(); proof_options.store_directory = None;
         let mut proof = Memo::new(world, &proof_options);
@@ -638,7 +640,7 @@ fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mu
     let mut admitted: Option<Memo> = None;
     if separate {
         // A claim is decided on the checked instances of the function it is about.
-        if written.is_some() && meaning::claims::uncovered(&old_catalog, old.original().checked(),
+        if operations.claims.is_some() && meaning::claims::uncovered(&old_catalog, old.original().checked(),
             &new_catalog, new.original().checked()) { return Ok(None); }
         // Every library body of the candidate, including those SOURCE never calls.
         let mut library_options = active_options.clone();
@@ -676,12 +678,14 @@ fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mu
     // Contracts are recomputed from both independently checked programs only.
     let mut verdicts = structure_edit::require(&required, &old_catalog, old.original().checked(),
         &new_catalog, new.original().checked())?;
-    if let Some((title, _)) = &written {
-        verdicts.push_str(&format!("change title={} operations={} departures={}\n", semantic::quote(title),
-            operations.operations.len(), departures.len()));
+    if operations.claims.is_some() {
+        if !request.change.is_empty() {
+            verdicts.push_str(&format!("change title={} operations={} departures={}\n", semantic::quote(&title),
+                operations.operations.len(), departures.len()));
+        }
         let places = meaning::places::places(&old_catalog, &before.source_inputs, &new_catalog, &after.source_inputs);
         verdicts.push_str(&meaning::claims::decide(&old_catalog, old.original().checked(),
-            &new_catalog, new.original().checked(), &places, &departures)?);
+            &new_catalog, new.original().checked(), &places, &departures, request.change.is_empty())?);
     }
     prepared.verify(&draft)?;
     unchanged_inputs(world, &before, &after, Some(&prepared))?;
