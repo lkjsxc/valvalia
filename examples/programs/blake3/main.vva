@@ -1,0 +1,80 @@
+mod reference_impl;
+use reference_impl::Hasher;
+
+// A short pipe read need not coincide with the requested update boundary.
+fn fill(input: &mut Stdin, bytes: &mut [u8]) -> bool {
+    let mut used = 0;
+    while used < bytes.len() {
+        match input.read(&mut bytes[used..]) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => used += n,
+        }
+    }
+    true
+}
+
+fn start(mode: u8, parameter: &[u8]) -> Option<Hasher> {
+    match mode {
+        0 if parameter.is_empty() => Some(Hasher::new()),
+        1 if parameter.len() == 32 => {
+            let mut key = [0u8; 32];
+            key.copy_from_slice(parameter);
+            Some(Hasher::new_keyed(&key))
+        }
+        2 => match std::str::from_utf8(parameter) {
+            Ok(context) => Some(Hasher::new_derive_key(context)),
+            Err(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn batch(input: &mut Stdin, out: &mut Stdout) -> bool {
+    let mut header = [0u8; 10];
+    let mut parameter = [0u8; 255];
+    let mut block = [0u8; 4096];
+    let mut extended = [0u8; 4096];
+    loop {
+        match input.read(&mut header[..1]) {
+            Ok(0) => return true,
+            Ok(_) => (),
+            Err(_) => return false,
+        }
+        if !fill(input, &mut header[1..]) {
+            return false;
+        }
+        let size = header[1] as usize;
+        let step = u16::from_le_bytes([header[2], header[3]]) as usize;
+        let width = u16::from_le_bytes([header[4], header[5]]) as usize;
+        let mut left = u32::from_le_bytes([header[6], header[7], header[8], header[9]]) as usize;
+        if step == 0 || step > block.len() || width > extended.len() {
+            return false;
+        }
+        if !fill(input, &mut parameter[..size]) {
+            return false;
+        }
+        let Some(mut hasher) = start(header[0], &parameter[..size]) else {
+            return false;
+        };
+        while left > 0 {
+            let take = core::cmp::min(step, left);
+            if !fill(input, &mut block[..take]) {
+                return false;
+            }
+            hasher.update(&block[..take]);
+            left -= take;
+        }
+        let mut digest = [0u8; 32];
+        hasher.finalize(&mut digest);
+        hasher.finalize(&mut extended[..width]);
+        out.write(&digest);
+        out.write(&extended[..width]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut errors: Stderr, mut status: ExitStatus) {
+    if !batch(&mut input, &mut out) {
+        errors.write(b"blake3: invalid or incomplete record\n");
+        status.set_status(2);
+    }
+}
