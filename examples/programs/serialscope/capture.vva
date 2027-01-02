@@ -1,0 +1,134 @@
+use crate::levels::Thresholds;
+use crate::preset::Preset;
+
+// Limits on a saved capture, independent of the size of the input file.
+// At most one trial starts per falling edge, at most 64 per wire.
+pub const MAX_RUNS: usize = 128;
+pub const MAX_TICKS: usize = 32768;
+pub const MAX_SAMPLE: usize = 1023;
+
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub id: usize,
+    pub first: usize,
+    pub end: usize,
+    pub level: usize,
+}
+
+pub struct Wire {
+    pub runs: Vec<Run>,
+    pub end: usize,
+}
+
+pub struct Capture {
+    pub limits: Thresholds,
+    pub delay: usize,
+    pub preset: Preset,
+    pub tx: Wire,
+    pub rx: Wire,
+}
+
+pub struct Fault {
+    pub section: usize,
+    pub field: usize,
+    pub kind: &'static str,
+}
+
+fn fault(section: usize, field: usize, kind: &'static str) -> Fault {
+    Fault { section, field, kind }
+}
+
+struct NumberError {
+    section: usize,
+    field: usize,
+}
+
+impl From<NumberError> for Fault {
+    fn from(e: NumberError) -> Self {
+        fault(e.section, e.field, "number")
+    }
+}
+
+fn decimal(word: &str, section: usize, field: usize) -> Result<usize, NumberError> {
+    let mut n = 0usize;
+    for &c in word.as_bytes() {
+        if c < b'0' || c > b'9' || n > 9999 {
+            return Err(NumberError { section, field });
+        }
+        n = n * 10 + (c - b'0') as usize;
+    }
+    Ok(n)
+}
+
+fn wire(text: &str, side: usize) -> Result<Wire, Fault> {
+    let mut fields = text.split_ascii_whitespace();
+    let mut runs = Vec::new();
+    let mut end = 0usize;
+    while let Some(word) = fields.next() {
+        let field = runs.len() * 2 + 1;
+        if runs.len() == MAX_RUNS {
+            return Err(fault(side, field, "runs"));
+        }
+        let length = decimal(word, side, field)?;
+        if length == 0 || length > MAX_TICKS - end {
+            return Err(fault(side, field, "length"));
+        }
+        let Some(sample) = fields.next() else {
+            return Err(fault(side, field + 1, "missing"));
+        };
+        let level = decimal(sample, side, field + 1)?;
+        if level > MAX_SAMPLE {
+            return Err(fault(side, field + 1, "level"));
+        }
+        let first = end;
+        end += length;
+        let id = runs.len() + 1;
+        runs.push(Run { id, first, end, level });
+    }
+    Ok(Wire { runs, end })
+}
+
+pub fn read(line: &str) -> Result<Capture, Fault> {
+    let parts: Vec<&str> = line.split('|').collect();
+    if parts.len() != 3 {
+        return Err(fault(0, 0, "sections"));
+    }
+    let head: Vec<&str> = parts[0].split_ascii_whitespace().collect();
+    if head.len() < 4 || head.len() > 5 {
+        return Err(fault(0, 0, "header"));
+    }
+    let low = decimal(head[1], 0, 2)?;
+    let high = decimal(head[2], 0, 3)?;
+    let Some(limits) = Thresholds::new(low, high) else {
+        return Err(fault(0, 3, "thresholds"));
+    };
+    let delay = decimal(head[3], 0, 4)?;
+    if delay > MAX_TICKS {
+        return Err(fault(0, 4, "delay"));
+    }
+    let preset = if head.len() == 5 {
+        let Some(value) = Preset::parse(head[4]) else {
+            return Err(fault(0, 5, "preset"));
+        };
+        value
+    } else {
+        Preset::DEFAULT
+    };
+    let tx = wire(parts[1], 1)?;
+    let rx = wire(parts[2], 2)?;
+    Ok(Capture { limits, delay, preset, tx, rx })
+}
+
+fn intervals(out: &mut String, side: usize, wire: &Wire) {
+    for r in &wire.runs {
+        out.push_str(&format!("run {} {} {} {} {}\n", side, r.id, r.first, r.end, r.level));
+    }
+}
+
+pub fn describe(c: &Capture) -> String {
+    let mut out = format!("capture {} {} {} {} {} {} {}\n",
+        c.limits.low(), c.limits.high(), c.delay, c.preset.width(), c.preset.odd(), c.tx.end, c.rx.end);
+    intervals(&mut out, 1, &c.tx);
+    intervals(&mut out, 2, &c.rx);
+    out
+}

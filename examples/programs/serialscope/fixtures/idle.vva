@@ -1,0 +1,19 @@
+// One high run on each wire. No votes or new edges are possible.
+fn visit(end: usize, jump: bool) -> usize {
+    let mut tick = 0usize;
+    let mut count = 0usize;
+    while tick < end {
+        count += 1;
+        if jump { tick = end; } else { tick += 1; }
+    }
+    count
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    for jump in [false, true] {
+        let start = clock.nanoseconds().unwrap();
+        let n = visit(2048, jump) + visit(2048, jump);
+        let elapsed = clock.nanoseconds().unwrap() - start;
+        out.write(format!("{} {}\n", n, elapsed).as_bytes());
+    }
+}

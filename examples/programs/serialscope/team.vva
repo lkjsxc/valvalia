@@ -1,0 +1,105 @@
+use crate::owner::Owner;
+use crate::retry::{accept, challenge, check, reject, replay, Plan, Replies};
+use crate::session::{parse, plan, Session, LAST};
+use crate::validate::Refusal;
+use crate::workers;
+
+struct Group {
+    owners: Vec<Owner>,
+    logs: Vec<String>,
+}
+
+impl Group {
+    fn start(s: &Session) -> Self {
+        let mut owners = Vec::new();
+        let mut logs = Vec::new();
+        for i in 0..s.inputs.len() {
+            owners.push(Owner::new(&s.inputs[i].capture, i + 1));
+            logs.push(format!("capture {}\n", i + 1));
+        }
+        Self { owners, logs }
+    }
+
+    fn issue(&self, s: &Session, round: usize) -> Result<Vec<Plan>, Refusal> {
+        let mut plans = Vec::new();
+        for i in 0..s.inputs.len() {
+            let owner = &self.owners[i];
+            if owner.round != round {
+                return Err(Refusal::Round);
+            }
+            plans.push(plan(&s.inputs[i], owner));
+        }
+        Ok(plans)
+    }
+
+    fn inspect(&self, s: &Session, plans: &[Plan], answers: &[Replies]) -> Result<(), Refusal> {
+        let count = self.owners.len();
+        if answers.len() != count {
+            return Err(Refusal::Payload);
+        }
+        for j in 0..count {
+            let i = if s.reverse { count - 1 - j } else { j };
+            let c = &s.inputs[i].capture;
+            check(c, &self.owners[i], plans[i], &answers[i], s.reverse)?;
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, s: &Session, round: usize, plans: &[Plan], mut answers: Vec<Replies>) {
+        // Every proposal passed. Apply in fixed order within each owner
+        // and preserve the presentation order separately from the join.
+        while let Some(pair) = answers.pop() {
+            let i = answers.len();
+            let owner = &mut self.owners[i];
+            let log = &mut self.logs[i];
+            accept(owner, pair);
+            owner.progress_at(log, round);
+            replay(log, &s.inputs[i].capture, owner, plans[i]);
+        }
+    }
+
+    fn step(&mut self, s: &Session, round: usize) -> Result<(), Refusal> {
+        let plans = self.issue(s, round)?;
+        let mut answers = workers::run(s, &self.owners, &plans)?;
+        if round == 4 {
+            for i in 0..self.owners.len() {
+                let c = &s.inputs[i].capture;
+                challenge(&mut self.logs[i], c, &self.owners[i],
+                    plans[i], &mut answers[i], s.reverse);
+                // A forged visit count leaves all sampled values intact.
+                // The owner must also check the worker's account of its work.
+                let visits = answers[i].tx.next.visited;
+                answers[i].tx.next.visited += 1;
+                let bad_count = self.inspect(s, &plans, &answers);
+                reject(&mut self.logs[i], &self.owners[i], bad_count);
+                answers[i].tx.next.visited = visits;
+            }
+        }
+        self.inspect(s, &plans, &answers)?;
+        self.commit(s, round, &plans, answers);
+        Ok(())
+    }
+
+    fn finish(&self) -> String {
+        let mut out = String::new();
+        for i in 0..self.owners.len() {
+            out.push_str(&self.logs[i]);
+            out.push_str(&self.owners[i].result());
+        }
+        out
+    }
+}
+
+pub fn analyze(line: &str) -> String {
+    let session = match parse(line) {
+        Ok(s) => s,
+        Err(e) => return e.describe(),
+    };
+    let mut group = Group::start(&session);
+    for round in 1..=LAST {
+        if let Err(reason) = group.step(&session, round) {
+            return format!("error team {} {}\n", round, reason.name());
+        }
+    }
+    group.finish()
+}

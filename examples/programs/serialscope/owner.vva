@@ -1,0 +1,135 @@
+use crate::batch::{append, decode, prepare, wire, Reply, Tag};
+use crate::capture::Capture;
+use crate::decoder::{Decoder, Events};
+use crate::echo::Ledger;
+use crate::trace::{render, Trace};
+
+pub struct Owner {
+    pub capture: usize,
+    pub round: usize,
+    pub tx: Trace,
+    pub rx: Trace,
+    pub ledger: Ledger,
+}
+
+fn empty(width: usize) -> Trace {
+    Trace { state: Decoder::new(width), events: Events::empty() }
+}
+
+impl Owner {
+    pub fn new(c: &Capture, capture: usize) -> Self {
+        let width = c.preset.width();
+        Self {
+            capture,
+            round: 1,
+            tx: empty(width),
+            rx: empty(width),
+            ledger: Ledger::new(c.delay),
+        }
+    }
+
+    pub fn state(&self, side: usize) -> Decoder {
+        if side == 1 { self.tx.state } else { self.rx.state }
+    }
+
+    pub fn request(&self, c: &Capture, side: usize, end: usize, finish: bool) -> Tag {
+        Tag {
+            capture: self.capture,
+            side,
+            preset: c.preset,
+            round: self.round,
+            first: self.state(side).tick,
+            end,
+            finish,
+        }
+    }
+
+    pub fn apply(&mut self, reply: Reply) {
+        let side = reply.tag.side;
+        self.ledger.receive(side, &reply.events, reply.tag.finish);
+        if side == 1 {
+            append(&mut self.tx.events, &reply.events);
+            self.tx.state = reply.next;
+        } else {
+            append(&mut self.rx.events, &reply.events);
+            self.rx.state = reply.next;
+        }
+    }
+
+    pub fn result(&self) -> String {
+        render(&self.tx, &self.rx, &self.ledger)
+    }
+
+    pub fn progress(&self, out: &mut String) {
+        self.progress_at(out, self.round);
+    }
+
+    pub fn progress_at(&self, out: &mut String, round: usize) {
+        out.push_str(&format!("round {} {} {}\n",
+            round, self.ledger.pairs.len(), self.ledger.pending()));
+        snapshot(out, 1, &self.tx);
+        snapshot(out, 2, &self.rx);
+    }
+}
+
+fn snapshot(out: &mut String, side: usize, t: &Trace) {
+    let d = t.state;
+    out.push_str(&format!("state {} {} {} {} {} {} {}",
+        side, d.tick, d.signal.high, d.signal.source,
+        d.trials, t.events.decided.len(), d.ended));
+    if d.active {
+        out.push_str(&format!(" live {} {} {} {} {} {}\n",
+            d.start, d.window.bit, d.data.known, d.data.value,
+            d.window.count, d.window.mask));
+    } else {
+        out.push_str(" idle\n");
+    }
+}
+
+pub fn cuts(command: &str, c: &Capture) -> Option<(usize, usize)> {
+    let mut fields = command.split('/');
+    fields.next()?;
+    let a: usize = fields.next()?.parse().ok()?;
+    let b: usize = fields.next()?.parse().ok()?;
+    if a > c.tx.end || b > c.rx.end || fields.next().is_some() {
+        return None;
+    }
+    Some((a,b))
+}
+
+// After the independent cuts, finish the send data first. Let the
+// receive wire lag through two empty batches. Close with separate markers.
+pub fn schedule(owner: &Owner, c: &Capture, side: usize, cut: usize) -> Tag {
+    let total = wire(c, side).end;
+    let end = if owner.round == 1 || (side == 2 && owner.round < 4) {
+        cut
+    } else {
+        total
+    };
+    let finish = owner.round == side + 3;
+    owner.request(c, side, end, finish)
+}
+
+pub fn serial(command: &str, c: &Capture) -> String {
+    let Some((a,b)) = cuts(command, c) else {
+        return String::from("error 0 1 cut\n");
+    };
+    let mut owner = Owner::new(c, 1);
+    let mut out = String::new();
+    while owner.round <= 5 {
+        for side in 1..=2 {
+            let saved = owner.state(side);
+            if !saved.ended {
+                let cut = if side == 1 { a } else { b };
+                let tag = schedule(&owner, c, side, cut);
+                let batch = prepare(c, saved, tag);
+                let reply = decode(c, batch);
+                owner.apply(reply);
+            }
+        }
+        owner.progress(&mut out);
+        owner.round += 1;
+    }
+    out.push_str(&owner.result());
+    out
+}

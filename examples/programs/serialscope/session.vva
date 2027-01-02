@@ -1,0 +1,126 @@
+use crate::capture::{read, Capture, Fault};
+use crate::owner::Owner;
+use crate::retry::Plan;
+
+// A request describes one or two independent captures. A second capture
+// carries its own limits, sampling preset, cuts and delay budget.
+#[derive(Clone, Copy)]
+pub struct Cuts {
+    pub send: usize,
+    pub receive: usize,
+}
+
+pub struct Input {
+    pub capture: Capture,
+    pub cuts: Cuts,
+}
+
+pub struct Session {
+    pub slots: usize,
+    pub reverse: bool,
+    pub inputs: Vec<Input>,
+}
+
+pub enum Error {
+    Header,
+    Group,
+    Cut(usize),
+    Input(usize, Fault),
+}
+
+impl Error {
+    pub fn describe(&self) -> String {
+        match self {
+            Error::Header => String::from("error team header\n"),
+            Error::Group => String::from("error team group\n"),
+            Error::Cut(id) => format!("error team {} cut\n", id),
+            Error::Input(id, f) => format!("error team {} {} {} {}\n",
+                id, f.section, f.field, f.kind),
+        }
+    }
+}
+
+fn input(line: &str, id: usize, x: &str, y: &str) -> Result<Input, Error> {
+    let capture = match read(line) {
+        Ok(c) => c,
+        Err(f) => return Err(Error::Input(id, f)),
+    };
+    let Ok(send) = x.parse::<usize>() else {
+        return Err(Error::Cut(id));
+    };
+    let Ok(receive) = y.parse::<usize>() else {
+        return Err(Error::Cut(id));
+    };
+    if send > capture.tx.end || receive > capture.rx.end {
+        return Err(Error::Cut(id));
+    }
+    Ok(Input { capture, cuts: Cuts { send, receive } })
+}
+
+fn header(text: &str) -> Vec<&str> {
+    let Some(command) = text.split_ascii_whitespace().next() else {
+        return Vec::new();
+    };
+    command.split('/').collect()
+}
+
+pub fn parse(line: &str) -> Result<Session, Error> {
+    let sections: Vec<&str> = line.split(';').collect();
+    let h = header(sections[0]);
+    if h.len() != 5 || h[0] != "team" {
+        return Err(Error::Header);
+    }
+    let slots = match h[1] {
+        "serial" => 0usize,
+        "1" => 1,
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        _ => return Err(Error::Header),
+    };
+    let reverse = match h[2] {
+        "forward" => false,
+        "reverse" => true,
+        _ => return Err(Error::Header),
+    };
+    if sections.len() > 2
+        || (slots > 2 && sections.len() != 2)
+        || (slots == 1 || slots == 2) && sections.len() != 1 {
+        return Err(Error::Group);
+    }
+    let mut inputs = Vec::new();
+    inputs.push(input(sections[0], 1, h[3], h[4])?);
+    if sections.len() == 2 {
+        let pair = header(sections[1]);
+        if pair.len() != 3 || pair[0] != "pair" {
+            return Err(Error::Header);
+        }
+        inputs.push(input(sections[1], 2, pair[1], pair[2])?);
+    }
+    Ok(Session { slots, reverse, inputs })
+}
+
+pub const LAST: usize = 6;
+
+// Two one-tick continuations allow a majority entirely across three
+// different calls. Nothing advances beyond a wire's own end.
+fn boundary(round: usize, cut: usize, limit: usize) -> usize {
+    match round {
+        1 => cut,
+        2 => (cut + 1).min(limit),
+        3 => (cut + 2).min(limit),
+        _ => limit,
+    }
+}
+
+pub fn plan(input: &Input, owner: &Owner) -> Plan {
+    let c = &input.capture;
+    let round = owner.round;
+    let left = boundary(round, input.cuts.send, c.tx.end);
+    let right = boundary(round, input.cuts.receive, c.rx.end);
+    let finish = round == LAST;
+    Plan {
+        tx: owner.request(c, 1, left, finish),
+        rx: owner.request(c, 2, right, finish),
+    }
+}

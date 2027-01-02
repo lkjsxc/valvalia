@@ -1,0 +1,84 @@
+use crate::capture::{read, Capture};
+use crate::echo::Ledger;
+use crate::trace::{render, whole, Trace};
+
+pub struct Pass {
+    pub sent: Trace,
+    pub returned: Trace,
+    pub ledger: Ledger,
+}
+
+pub fn run(c: &Capture, jump: bool) -> Pass {
+    let sent = whole(c, &c.tx, jump);
+    let returned = whole(c, &c.rx, jump);
+    let mut ledger = Ledger::new(c.delay);
+    ledger.receive(1, &sent.events, true);
+    ledger.receive(2, &returned.events, true);
+    Pass { sent, returned, ledger }
+}
+
+struct Counts {
+    visited: usize,
+    changes: usize,
+    votes: usize,
+    pending_peak: usize,
+    pending_final: usize,
+    reply_bytes: usize,
+}
+
+impl Counts {
+    fn collect(p: &Pass) -> Self {
+        let a = &p.sent;
+        let b = &p.returned;
+        let mut reply_bytes = 0usize;
+        for trial in &b.events.decided {
+            if trial.complete() {
+                reply_bytes += 1;
+            }
+        }
+        Self {
+            visited: a.state.visited + b.state.visited,
+            changes: a.state.changes + b.state.changes,
+            votes: a.events.votes.len() + b.events.votes.len(),
+            pending_peak: p.ledger.peak,
+            pending_final: p.ledger.pending(),
+            reply_bytes,
+        }
+    }
+
+    fn write(&self, out: &mut String) {
+        out.push_str(&format!("counts {} {} {} {} {} {}\n",
+            self.visited, self.changes, self.votes, self.pending_peak,
+            self.pending_final, self.reply_bytes));
+    }
+}
+
+fn report(pass: &Pass) -> String {
+    let mut out = String::new();
+    let counts = Counts::collect(pass);
+    counts.write(&mut out);
+    out.push_str(&render(&pass.sent, &pass.returned, &pass.ledger));
+    out
+}
+
+pub fn describe(c: &Capture, jump: bool) -> String {
+    report(&run(c, jump))
+}
+
+pub fn measure(line: &str, clock: &mut Clock) -> String {
+    let Ok(c) = read(line) else {
+        return String::from("error measurement input\n");
+    };
+    let command = line.split_ascii_whitespace().next().unwrap();
+    let jump = match command {
+        "count-ticks" => false,
+        "count-jump" => true,
+        _ => return String::from("error measurement command\n"),
+    };
+    let start = clock.nanoseconds().unwrap();
+    let pass = run(&c, jump);
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    let mut out = format!("ns {}\n", elapsed);
+    out.push_str(&report(&pass));
+    out
+}

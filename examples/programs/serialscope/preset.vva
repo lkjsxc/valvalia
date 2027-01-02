@@ -1,0 +1,39 @@
+#[derive(Clone, Copy)]
+pub enum Preset {
+    Even(usize),
+    Odd(usize),
+}
+
+impl Preset {
+    pub const DEFAULT: Self = Preset::Even(4);
+
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "E4" => Some(Self::Even(4)),
+            "E8" => Some(Self::Even(8)),
+            "O4" => Some(Self::Odd(4)),
+            "O8" => Some(Self::Odd(8)),
+            _ => None,
+        }
+    }
+
+    pub fn width(&self) -> usize {
+        match *self {
+            Self::Even(n) => n,
+            Self::Odd(n) => n,
+        }
+    }
+
+    pub fn odd(&self) -> bool {
+        matches!(*self, Self::Odd(_))
+    }
+}
+
+impl Preset {
+    pub fn opposite(&self) -> Self {
+        match *self {
+            Self::Even(n) => Self::Odd(n),
+            Self::Odd(n) => Self::Even(n),
+        }
+    }
+}

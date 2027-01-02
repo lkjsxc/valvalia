@@ -1,0 +1,189 @@
+// Locate the first bad echo, then align the votes behind that ordinal.
+// A trial rejected on one wire must not displace the other wire's bits.
+use crate::capture::Capture;
+use crate::decoder::Events;
+use crate::echo::Pair;
+use crate::evidence::explain;
+use crate::frames::Trial;
+use crate::owner::Owner;
+use crate::retry::{accept, check, issue, Plan};
+use crate::sampling::Vote;
+use crate::validate::Refusal;
+use crate::workers::paired;
+
+enum Selection {
+    First,
+    Ordinal(usize),
+}
+
+fn parse(command: &str) -> Option<Selection> {
+    let mut fields = command.split('/');
+    fields.next()?;
+    let arg = fields.next()?;
+    if fields.next().is_some() {
+        return None;
+    }
+    if arg == "first" {
+        return Some(Selection::First);
+    }
+    let n: usize = arg.parse().ok()?;
+    if n == 0 {
+        return None;
+    }
+    Some(Selection::Ordinal(n))
+}
+
+// Both jobs own one complete wire, including its explicit end marker.
+// Reuse the batch protocol so diagnostics are based on checked results.
+fn inspect(c: &Capture) -> Result<Owner, Refusal> {
+    let mut owner = Owner::new(c, 1);
+    let plan = Plan {
+        tx: owner.request(c, 1, c.tx.end, true),
+        rx: owner.request(c, 2, c.rx.end, true),
+    };
+    let (tx, rx) = issue(c, &owner, plan)?;
+    let answers = paired(c, tx, rx);
+    check(c, &owner, plan, &answers, false)?;
+    accept(&mut owner, answers);
+    Ok(owner)
+}
+
+fn trouble(p: &Pair) -> bool {
+    p.changed || p.early || p.late
+        || p.sent.parity_error || p.sent.stop_error
+        || p.returned.parity_error || p.returned.stop_error
+}
+
+fn select(owner: &Owner, target: Selection) -> Option<usize> {
+    match target {
+        Selection::Ordinal(n) => Some(n),
+        Selection::First => {
+            for p in &owner.ledger.pairs {
+                if trouble(p) {
+                    return Some(p.ordinal);
+                }
+            }
+            if owner.ledger.pending() > 0 {
+                return Some(owner.ledger.pairs.len() + 1);
+            }
+            None
+        }
+    }
+}
+
+fn nth(events: &Events, n: usize) -> Option<Trial> {
+    let mut i = 0usize;
+    for t in &events.decided {
+        if t.complete() {
+            i += 1;
+            if i == n {
+                return Some(*t);
+            }
+        }
+    }
+    None
+}
+
+fn votes(events: &Events, trial: usize) -> Vec<Vote> {
+    let mut bits = Vec::new();
+    for v in &events.votes {
+        if v.trial == trial {
+            bits.push(*v);
+        }
+    }
+    bits
+}
+
+fn divided(v: &Vote) -> bool {
+    v.mask != 0 && v.mask != 7
+}
+
+struct Reasons {
+    different: bool,
+    divided: bool,
+    error: bool,
+    timing: bool,
+}
+
+impl Reasons {
+    fn at(p: &Pair, x: &Vote, y: &Vote) -> Self {
+        let error = match x.bit {
+            9 => p.sent.parity_error || p.returned.parity_error,
+            10 => p.sent.stop_error || p.returned.stop_error,
+            _ => false,
+        };
+        Self {
+            different: x.high != y.high,
+            divided: divided(x) || divided(y),
+            error,
+            timing: x.bit == 0 && (p.early || p.late),
+        }
+    }
+
+    fn relevant(&self) -> bool {
+        self.different || self.divided || self.error || self.timing
+    }
+
+    fn write(&self, out: &mut String, bit: usize) {
+        out.push_str(&format!("inspect {} {} {} {} {}\n",
+            bit, self.different, self.divided, self.error, self.timing));
+    }
+}
+
+fn compare(out: &mut String, c: &Capture, owner: &Owner, p: &Pair) {
+    p.write(out);
+    p.sent.write(1, out);
+    p.returned.write(2, out);
+    let left = votes(&owner.tx.events, p.sent.number);
+    let right = votes(&owner.rx.events, p.returned.number);
+    // Complete frames have exactly one vote for each of bits 0 through 10.
+    for i in 0..11 {
+        let reasons = Reasons::at(p, &left[i], &right[i]);
+        if reasons.relevant() {
+            reasons.write(out, i);
+            explain(out, c, &c.tx, 1, &left[i]);
+            explain(out, c, &c.rx, 2, &right[i]);
+        }
+    }
+}
+
+// For an unpaired frame keep all evidence on the surviving wire.
+fn unpaired(out: &mut String, c: &Capture, owner: &Owner, ordinal: usize) {
+    let info = if let Some(t) = nth(&owner.tx.events, ordinal) {
+        (1usize, "missing", t)
+    } else if let Some(t) = nth(&owner.rx.events, ordinal) {
+        (2usize, "extra", t)
+    } else {
+        out.push_str("no frame\n");
+        return;
+    };
+    let (side, kind, frame) = info;
+    out.push_str(&format!("{} {} {} {} {}\n",
+        kind, ordinal, frame.byte, frame.parity_error, frame.stop_error));
+    frame.write(side, out);
+    let events = if side == 1 { &owner.tx.events } else { &owner.rx.events };
+    let wire = if side == 1 { &c.tx } else { &c.rx };
+    for vote in &votes(events, frame.number) {
+        explain(out, c, wire, side, vote);
+    }
+}
+
+pub fn describe(command: &str, c: &Capture) -> String {
+    let Some(target) = parse(command) else {
+        return String::from("error 0 1 command\n");
+    };
+    let owner = match inspect(c) {
+        Ok(o) => o,
+        Err(reason) => return format!("error review {}\n", reason.name()),
+    };
+    let Some(ordinal) = select(&owner, target) else {
+        return format!("clean {}\n", owner.ledger.pairs.len());
+    };
+    let mut out = String::new();
+    if ordinal <= owner.ledger.pairs.len() {
+        compare(&mut out, c, &owner, &owner.ledger.pairs[ordinal - 1]);
+    } else {
+        unpaired(&mut out, c, &owner, ordinal);
+    }
+    out
+}
