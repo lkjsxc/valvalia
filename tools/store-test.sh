@@ -236,8 +236,8 @@ SOURCE
 )
 
 # A same-width nested import edit reuses peers while recomputing its own body.
-# Equal declaration coordinates in two module files keep the existing IR source
-# locations and call skeleton stable while the selected constant changes.
+# The constants share line and column. The rebuilt body must retain the
+# selected declaration file as well as the new value.
 block_source="$source_directory/block-import"
 block_store="$test_directory/block-import-store"
 mkdir "$block_source" "$block_store"
@@ -254,12 +254,27 @@ SOURCE
     "$compiler" build main.vva --source-dir "$block_source" --store "$block_store" --store-key "$key" \
         --stats -o "$test_directory/block-result" > "$test_directory/block-$block_module.out" 2> "$test_directory/block-$block_module.log"
     cmp "$test_directory/block-expected" "$test_directory/block-result"
+    "$compiler" ir main.vva --source-dir "$block_source" --no-store -o "$test_directory/block-clean.vvair"
+    "$compiler" ir main.vva --source-dir "$block_source" --store "$block_store" --store-key "$key" \
+        --stats -o "$test_directory/block-warm.vvair" 2> "$test_directory/block-ir-$block_module.log"
+    cmp "$test_directory/block-clean.vvair" "$test_directory/block-warm.vvair"
+    awk -v module="$block_source/$block_module" '
+        $1 == "source" { files[count++] = $2 }
+        $1 == "fn" { probe = ($2 == "\"probe\"") }
+        probe && $2 == "int" {
+            split($1, site, /[@\/]/)
+            if (files[site[2]] == "\"" module ".vva\"" && site[3] == "1:24") found++
+        }
+        END { exit found != 1 }
+    ' "$test_directory/block-warm.vvair" || fail "local import lost its constant source location"
     "$compiler" run main.vva --source-dir "$block_source" --store "$block_store" --store-key "$key" > "$test_directory/block-value"
     if [[ "$block_module" == a ]]; then
         [[ $(cat "$test_directory/block-value") == 1 ]] || fail "cold local import selected the wrong declaration"
     else
         (( $(field "$test_directory/block-b.log" front_reused) > 0 )) || fail "same-width local import discarded unchanged peers"
         (( $(field "$test_directory/block-b.log" front_definitions) == 1 )) || fail "local import edit did not isolate its body"
+        (( $(field "$test_directory/block-ir-b.log" front_reused) > 0 )) || fail "local import IR discarded unchanged peers"
+        (( $(field "$test_directory/block-ir-b.log" front_definitions) == 1 )) || fail "local import IR rebuilt unchanged peers"
         [[ $(cat "$test_directory/block-value") == 2 ]] || fail "warm local import retained its old declaration"
     fi
 done

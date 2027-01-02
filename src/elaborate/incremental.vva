@@ -478,7 +478,13 @@ fn skeleton(function: &ir::Function) -> ir::Function {
     for index in 0..function.body.len() {
         let instruction = &mut function.body[index];
         match &mut instruction.op {
-            ir::Op::Int { value, .. } => *value = 0,
+            ir::Op::Int { value, .. } => {
+                *value = 0;
+                // A local import can select the same integer site in another
+                // module. Compare the storage slot and coordinates here. The
+                // rebuilt body keeps the new declaration file and value.
+                if instruction.file.is_some() { instruction.file = Some(0usize); }
+            }
             ir::Op::Float { bits, .. } => *bits = 0,
             ir::Op::Text { bytes, .. } => bytes.clear(),
             ir::Op::Binary { op, .. } => *op = ir::BinaryOp::Add,
