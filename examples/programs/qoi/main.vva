@@ -9,13 +9,18 @@ fn description(args: &[Vec<u8>]) -> Option<codec::Desc> {
     })
 }
 
+fn output_channels(args: &[Vec<u8>]) -> Option<u8> {
+    if args.len() == 1 { return Some(0); }
+    std::str::from_utf8(&args[1]).ok()?.parse().ok()
+}
+
 pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
             mut errors: Stderr, mut status: ExitStatus) {
     let args = args.args();
     let encode = args.len() == 5 && args[0].as_slice() == b"encode";
-    let decode = args.len() == 1 && args[0].as_slice() == b"decode";
+    let decode = (args.len() == 1 || args.len() == 2) && args[0].as_slice() == b"decode";
     if !encode && !decode {
-        errors.write(b"usage: qoi encode WIDTH HEIGHT CHANNELS COLORSPACE | qoi decode\n");
+        errors.write(b"usage: qoi encode WIDTH HEIGHT CHANNELS COLORSPACE | qoi decode [CHANNELS]\n");
         status.set_status(2);
         return;
     }
@@ -27,7 +32,7 @@ pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
     let result = if encode {
         description(&args).and_then(|desc| codec::encode(desc, &bytes))
     } else {
-        codec::decode(&bytes, 0).map(|(_, pixels)| pixels)
+        output_channels(&args).and_then(|n| codec::decode(&bytes, n)).map(|(_, pixels)| pixels)
     };
     match result {
         Some(data) => out.write(&data),
