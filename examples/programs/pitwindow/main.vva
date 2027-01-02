@@ -1,0 +1,65 @@
+mod alternatives;
+mod lap;
+mod pair;
+mod parse;
+mod path;
+mod replan;
+mod search;
+mod simulate;
+
+fn record(line: &[u8], out: &mut Stdout) {
+    if line.len() > 1024 { out.write(b"E\n"); return; }
+    let Some(race) = parse::read(line) else { out.write(b"E\n"); return; };
+    if let Some(branch) = &race.pair {
+        pair::write(&race, branch, out);
+        return;
+    }
+    if race.alternatives {
+        alternatives::write(&race, out);
+        return;
+    }
+    if let Some(change) = &race.revision {
+        let actual = parse::other(&race, &change.actual);
+        let Some(car) = replan::start(&race, change, &actual, out) else { return; };
+        finish(&actual, car, race.prefix.len(), out);
+        return;
+    }
+    let Some(start) = simulate::replay(&race, out) else { return; };
+    finish(&race, start, race.prefix.len(), out);
+}
+
+fn finish(race: &parse::Race, start: lap::Car, begin: usize, out: &mut Stdout) {
+    let mut sizes = Vec::new();
+    let Ok(result) = search::solve(race, start, begin, &mut sizes) else {
+        out.write(b"B\n");
+        return;
+    };
+    if race.profile { simulate::profile(race, &sizes, out); }
+    match result {
+        None => out.write(b"N\n"),
+        Some(plan) => simulate::write(race, begin, &plan, out),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut buf = [0u8; 4096];
+    let mut line = [0u8; 1025];
+    let mut len = 0usize;
+    loop {
+        let Ok(n) = input.read(&mut buf) else {
+            out.write(b"E\n");
+            return;
+        };
+        if n == 0 { break; }
+        for i in 0..n {
+            if buf[i] == b'\n' {
+                record(&line[..len], &mut out);
+                len = 0;
+            } else if len < line.len() {
+                line[len] = buf[i];
+                len += 1;
+            }
+        }
+    }
+    if len > 0 { record(&line[..len], &mut out); }
+}

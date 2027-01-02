@@ -1,0 +1,85 @@
+use crate::lap::stock;
+use crate::parse::{Branch, Race, other};
+use crate::path::{product, sum};
+use crate::search::{Row, frontier, winner};
+use crate::simulate::count;
+
+#[derive(Clone, Copy)]
+struct Policy {
+    first: Row,
+    second: Row,
+    ties: Option<u64>,
+    worst: usize,
+    total: usize,
+}
+
+fn policy(first: Row, second: Row, ties: Option<u64>) -> Policy {
+    let a = first.car.time;
+    let b = second.car.time;
+    Policy { first, second, ties, worst: if a > b { a } else { b }, total: a + b }
+}
+
+fn combine(old: Policy, mut new: Policy) -> Policy {
+    if old.worst != new.worst { return if old.worst < new.worst { old } else { new }; }
+    if old.total != new.total { return if old.total < new.total { old } else { new }; }
+    let ties = sum(old.ties, new.ties);
+    if old.first.path.earlier(&new.first.path)
+        || (!new.first.path.earlier(&old.first.path) && old.second.path.earlier(&new.second.path)) {
+        new = old;
+    }
+    new.ties = ties;
+    new
+}
+
+fn choose(race: &Race, branch: &Branch) -> Result<Option<Policy>, ()> {
+    let n = race.flags.len();
+    let cut = branch.cut;
+    let mut same = true;
+    for i in cut..n {
+        if race.flags[i] != branch.flags[i] || race.pits[i] != branch.pits[i] { same = false; }
+    }
+    if same {
+        let rows = frontier(race, race.initial, 0, n)?;
+        let Some(row) = winner(&rows, race.reserve) else { return Ok(None); };
+        return Ok(Some(policy(row, row, row.ties)));
+    }
+    let alternative = other(race, branch);
+    let common = frontier(race, race.initial, 0, cut)?;
+    let mut best: Option<Policy> = None;
+    for i in 0..common.len() {
+        let prefix = common[i];
+        // Both clocks include the common elapsed time exactly once. For a
+        // fixed prefix any slower branch would worsen the sum or the maximum.
+        let first = winner(&frontier(race, prefix.car, cut, n)?, race.reserve);
+        let second = winner(&frontier(&alternative, prefix.car, cut, n)?, race.reserve);
+        let Some(mut a) = first else { continue; };
+        let Some(mut b) = second else { continue; };
+        a.path = prefix.path.joined(&a.path, cut, n);
+        b.path = prefix.path.joined(&b.path, cut, n);
+        let count = product(prefix.ties, product(a.ties, b.ties));
+        let candidate = policy(a, b, count);
+        best = Some(match best {
+            None => candidate,
+            Some(old) => combine(old, candidate),
+        });
+    }
+    Ok(best)
+}
+
+fn trace(id: usize, row: Row, n: usize, out: &mut Stdout) {
+    let car = row.car;
+    out.write(format!("{id} {} {} {} {} {} ", car.time, car.fuel, car.wear,
+                      car.tyre, car.stops).as_bytes());
+    out.write(&row.path.events(0, n));
+    out.write(stock(car).as_bytes());
+    out.write(b"\n");
+}
+
+pub fn write(race: &Race, branch: &Branch, out: &mut Stdout) {
+    let Ok(best) = choose(race, branch) else { out.write(b"B\n"); return; };
+    let Some(p) = best else { out.write(b"N\n"); return; };
+    out.write(format!("T {} {} {} {}\n", p.worst, p.total, count(p.ties),
+                      p.first.path.get(0)).as_bytes());
+    trace(1, p.first, race.flags.len(), out);
+    trace(2, p.second, race.flags.len(), out);
+}

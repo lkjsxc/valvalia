@@ -1,0 +1,89 @@
+use crate::lap::{Car, Fault, amount, drive, service, stock};
+use crate::parse::Race;
+
+pub struct Plan {
+    pub start: Car,
+    pub actions: Vec<usize>,
+    pub last: Car,
+    pub ties: Option<u64>,
+}
+
+pub fn count(ties: Option<u64>) -> String {
+    match ties {
+        Some(n) => format!("{n}"),
+        None => String::from("overflow"),
+    }
+}
+
+// Reconstruct the trace from decisions. No access to the optimizer's rows.
+pub fn write(race: &Race, begin: usize, plan: &Plan, out: &mut Stdout) {
+    let mut stops = 0usize;
+    for i in 0..plan.actions.len() {
+        if plan.actions[i] != 0 { stops += 1; }
+    }
+    let last = plan.last;
+    let ties = count(plan.ties);
+    out.write(format!("F {} {} {} {} {} {stops}{}\n",
+                      last.time, ties, last.fuel, last.wear, last.tyre, stock(last)).as_bytes());
+    let mut car = plan.start;
+    for i in 0..plan.actions.len() {
+        let action = plan.actions[i];
+        let before = car.time;
+        car = drive(car, race, begin + i, action).unwrap();
+        let pit = service(action);
+        let add = amount(action);
+        out.write(format!("{} {pit} {} {add} {} {} {} {}{}\n", i + 1,
+                          car.tyre, car.fuel, car.wear, car.time - before, car.time, stock(car)).as_bytes());
+    }
+}
+
+pub fn play(race: &Race, mut car: Car, actions: &[usize], begin: usize, end: usize,
+            planned: bool, out: &mut Stdout) -> Option<Car> {
+    for i in begin..end {
+        let action = actions[i];
+        match drive(car, race, i, action) {
+            Ok(after) => car = after,
+            Err(fault) => {
+                let reason = match fault {
+                    Fault::Closed => "closed",
+                    Fault::StopCap => "stops",
+                    Fault::Window => "window",
+                    Fault::Tank => "tank",
+                    Fault::Stock => "stock",
+                    Fault::Fuel => "fuel",
+                    Fault::Wear => "wear",
+                };
+                let label = if planned { "planned-" } else { "" };
+                out.write(format!("I {} {label}{reason}\n", i + 1).as_bytes());
+                return None;
+            }
+        }
+    }
+    Some(car)
+}
+
+pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
+    let car = play(race, race.initial, &race.prefix, 0, race.prefix.len(), false, out)?;
+    if race.replay {
+        let stops = car.stops;
+        out.write(format!("R {} {} {} {} {} {} {stops}{}\n", race.prefix.len(),
+                          car.fuel, car.wear, car.tyre, car.used, car.time, stock(car)).as_bytes());
+    }
+    Some(car)
+}
+
+// Count occupied rows only. Each packed witness holds six eight-byte words.
+pub fn profile(race: &Race, sizes: &[usize], out: &mut Stdout) {
+    let mut peak = 0usize;
+    let mut live = 0usize;
+    let mut previous = 0usize;
+    for i in 0..sizes.len() {
+        if sizes[i] > peak { peak = sizes[i]; }
+        if sizes[i] + previous > live { live = sizes[i] + previous; }
+        previous = sizes[i];
+    }
+    out.write(format!("M {} {} {peak} {live} {}", race.flags.len(), race.limit,
+                      48 * live).as_bytes());
+    for i in 0..sizes.len() { out.write(format!(" {}", sizes[i]).as_bytes()); }
+    out.write(b"\n");
+}

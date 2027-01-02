@@ -1,0 +1,135 @@
+use std::collections::HashMap;
+use crate::lap::{Car, drive, grid};
+use crate::parse::Race;
+use crate::path::{Path, sum};
+use crate::simulate::Plan;
+
+#[derive(Clone, Copy)]
+pub struct Row {
+    pub car: Car,
+    pub ties: Option<u64>,
+    pub path: Path,
+}
+
+fn root(car: Car) -> Row {
+    Row { car, ties: Some(1), path: Path::start(car.tyre) }
+}
+
+pub fn better(old: Row, mut next: Row) -> Row {
+    if old.car.time < next.car.time { return old; }
+    if old.car.time == next.car.time {
+        let ties = sum(old.ties, next.ties);
+        if old.path.earlier(&next.path) { next = old; }
+        next.ties = ties;
+    }
+    next
+}
+
+// The ordinary resource grid stays dense. Additional policy states are
+// sparse and contribute one map entry per occupied state at most.
+struct Index {
+    basic: [usize; 196],
+    extra: HashMap<usize, usize>,
+}
+
+fn advance(rows: &mut Vec<Row>, slots: &mut Index, parent: &Row,
+           race: &Race, lap: usize, action: usize) -> Result<(), ()> {
+    let Ok(car) = drive(parent.car, race, lap, action) else { return Ok(()); };
+    let resource = ((((car.used == 3) as usize) * 2 + car.tyre) * 7 + car.wear) * 7 + car.fuel;
+    let stops = if race.alternatives || race.stop_cap < race.flags.len() { car.stops } else { 0 };
+    // Unlimited counters never vary in this race, so can share a zero digit.
+    let soft = if car.soft < 65 { car.soft } else { 0 };
+    let hard = if car.hard < 65 { car.hard } else { 0 };
+    let extra = (soft * 65 + hard) * 65 + stops;
+    let key = (extra * 2 + car.due as usize) * 196 + resource;
+    let pos = if key < 196 { slots.basic[key] } else {
+        match slots.extra.get(&key) { Some(index) => *index, None => 0 }
+    };
+    if pos != 0 && rows[pos - 1].car.time < car.time { return Ok(()); }
+    let mut path = parent.path;
+    path.put(lap + 1, action);
+    let next = Row { car, ties: parent.ties, path };
+    if pos == 0 {
+        if rows.len() == race.limit { return Err(()); }
+        rows.push(next);
+        if key < 196 { slots.basic[key] = rows.len(); }
+        else { slots.extra.insert(key, rows.len()); }
+    } else {
+        let chosen = better(rows[pos - 1], next);
+        rows[pos - 1] = chosen;
+    }
+    Ok(())
+}
+
+// Only these two adjacent layers of states and their packed witnesses live.
+pub fn frontier(race: &Race, initial: Car, begin: usize, end: usize) -> Result<Vec<Row>, ()> {
+    let mut sizes = Vec::new();
+    sweep(race, initial, begin, end, &mut sizes)
+}
+
+fn sweep(race: &Race, initial: Car, begin: usize, end: usize,
+         sizes: &mut Vec<usize>) -> Result<Vec<Row>, ()> {
+    let mut rows = Vec::new();
+    if initial.tyre == 2 {
+        if race.limit < 2 { return Err(()); }
+        for tyre in 0usize..2 { rows.push(root(grid(initial, tyre))); }
+    } else {
+        rows.push(root(initial));
+    }
+    if race.profile { sizes.push(rows.len()); }
+    for lap in begin..end {
+        if rows.is_empty() {
+            if !race.profile { break; }
+            sizes.push(0);
+            continue;
+        }
+        let mut slots = Index { basic: [0usize; 196], extra: HashMap::new() };
+        let mut next = Vec::new();
+        for at in 0..rows.len() {
+            let parent = &rows[at];
+            advance(&mut next, &mut slots, parent, race, lap, 0)?;
+            if race.pits[lap] == b'1' {
+                let room = race.cap - parent.car.fuel;
+                for add in 0..room + 1 {
+                    advance(&mut next, &mut slots, parent, race, lap, 1 + add)?;
+                    advance(&mut next, &mut slots, parent, race, lap, 8 + add)?;
+                    if race.splash && add > 0 {
+                        advance(&mut next, &mut slots, parent, race, lap, 14 + add)?;
+                    }
+                }
+            }
+        }
+        rows = next;
+        if race.profile { sizes.push(rows.len()); }
+    }
+    Ok(rows)
+}
+
+pub fn winner(rows: &[Row], reserve: usize) -> Option<Row> {
+    let mut best: Option<Row> = None;
+    for at in 0..rows.len() {
+        let car = rows[at].car;
+        if !car.due && car.used == 3 && car.fuel >= reserve {
+            best = Some(match best {
+                None => rows[at],
+                Some(old) => better(old, rows[at]),
+            });
+        }
+    }
+    best
+}
+
+pub fn unpack(initial: Car, begin: usize, end: usize, row: Row) -> Plan {
+    let start = if initial.tyre == 2 { grid(initial, row.path.get(0)) } else { initial };
+    let mut actions = Vec::new();
+    for i in begin..end { actions.push(row.path.get(i + 1)); }
+    Plan { start, actions, last: row.car, ties: row.ties }
+}
+
+pub fn solve(race: &Race, initial: Car, begin: usize,
+             sizes: &mut Vec<usize>) -> Result<Option<Plan>, ()> {
+    let end = race.flags.len();
+    let rows = sweep(race, initial, begin, end, sizes)?;
+    let Some(best) = winner(&rows, race.reserve) else { return Ok(None); };
+    Ok(Some(unpack(initial, begin, end, best)))
+}

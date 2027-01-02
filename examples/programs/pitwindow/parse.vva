@@ -1,0 +1,195 @@
+use crate::lap::{Car, grid};
+
+pub struct Branch {
+    pub cut: usize,
+    pub flags: Vec<u8>,
+    pub pits: Vec<u8>,
+}
+
+pub struct Revision {
+    pub prior: Vec<usize>,
+    pub actual: Branch,
+}
+
+pub struct Race {
+    pub pair: Option<Branch>,
+    pub revision: Option<Revision>,
+    pub cap: usize,
+    pub limit: usize,
+    pub windows: Vec<u8>,
+    pub stop_cap: usize,
+    pub splash: bool,
+    pub initial: Car,
+    pub reserve: usize,
+    pub flags: Vec<u8>,
+    pub pits: Vec<u8>,
+    pub replay: bool,
+    pub alternatives: bool,
+    pub profile: bool,
+    pub prefix: Vec<usize>,
+}
+
+// Canonical unsigned decimal. At most 10 digits, even for a rejected field.
+fn number(field: &[u8], max: usize) -> Option<usize> {
+    if field.is_empty() || field.len() > 10 || (field.len() > 1 && field[0] == b'0') {
+        return None;
+    }
+    let mut n = 0usize;
+    for i in 0..field.len() {
+        if field[i] < b'0' || field[i] > b'9' { return None; }
+        n = n * 10 + (field[i] - b'0') as usize;
+        if n > max { return None; }
+    }
+    Some(n)
+}
+
+fn stock(field: &[u8]) -> Option<usize> {
+    if field.len() == 1 && field[0] == b'-' { return Some(65); }
+    number(field, 64)
+}
+
+fn forecast(flags: &[u8]) -> bool {
+    for i in 0..flags.len() {
+        let c = flags[i];
+        if c != b'G' && c != b'H' && c != b'C' { return false; }
+    }
+    true
+}
+
+fn sequence(field: &[u8]) -> Option<Vec<u8>> {
+    if field.is_empty() || field.len() > 64 { return None; }
+    if field.len() == 1 && field[0] == b'-' { return Some(Vec::new()); }
+    Some(field.to_vec())
+}
+
+fn branch(weather: &[u8], access: &[u8], n: usize, tyre: usize, cut: usize) -> Option<Branch> {
+    let flags = sequence(weather)?;
+    let pits = sequence(access)?;
+    if flags.len() != n || pits.len() != n || !forecast(&flags) { return None; }
+    for i in 0..n {
+        if pits[i] != b'0' && pits[i] != b'1' { return None; }
+    }
+    if tyre == 2 && n > 0 && pits[0] != b'0' { return None; }
+    Some(Branch { cut, flags, pits })
+}
+
+fn events(field: &[u8], splash: bool) -> Option<Vec<usize>> {
+    let script = sequence(field)?;
+    let mut actions = Vec::new();
+    for i in 0..script.len() {
+        let c = script[i];
+        if c == b'.' { actions.push(0); }
+        else if c >= b'A' && (c <= b'N' || (splash && c <= b'T')) {
+            actions.push((c - b'A') as usize + 1);
+        } else { return None; }
+    }
+    Some(actions)
+}
+
+pub fn other(race: &Race, branch: &Branch) -> Race {
+    Race { cap: race.cap, limit: race.limit, windows: race.windows.clone(),
+           stop_cap: race.stop_cap, splash: race.splash, initial: race.initial,
+           reserve: race.reserve, flags: branch.flags.clone(), pits: branch.pits.clone(),
+           replay: false, alternatives: false, profile: false, prefix: Vec::new(), pair: None, revision: None }
+}
+
+fn extended(fields: &[&[u8]]) -> Option<Race> {
+    let replay = fields[0][0] == b'R';
+    let alternatives = fields[0][0] == b'A';
+    let profile = fields[0][0] == b'M';
+    let paired = fields[0][0] == b'T';
+    let changed = fields[0][0] == b'D';
+    let suffix = if replay { 2 } else if paired { 3 } else if changed { 5 } else { 0 };
+    if fields.len() < 10 + suffix || fields[0].len() != 1 { return None; }
+    let base = fields.len() - suffix;
+    if base > 11 && base != 13 && base != 16 { return None; }
+    let limit = if base >= 11 { number(fields[10], 4096)? } else { 4096 };
+    if limit == 0 { return None; }
+    let cap = number(fields[1], 6)?;
+    let fuel = number(fields[2], cap)?;
+    let reserve = number(fields[3], cap)?;
+    let tyre = number(fields[4], 2)?;
+    let wear = number(fields[5], 6)?;
+    let used = number(fields[6], 3)?;
+    let time = number(fields[7], 1000000000)?;
+    let flags = sequence(fields[8])?;
+    let pits = sequence(fields[9])?;
+    if cap == 0 || !forecast(&flags) || pits.len() != flags.len() { return None; }
+    for i in 0..pits.len() {
+        if pits[i] != b'0' && pits[i] != b'1' { return None; }
+    }
+    let mut windows = Vec::new();
+    let mut stop_cap = 64usize;
+    if base >= 13 {
+        windows = sequence(fields[11])?;
+        stop_cap = number(fields[12], 64)?;
+        if windows.len() != flags.len() { return None; }
+        for i in 0..windows.len() {
+            if windows[i] < b'0' || windows[i] > b'2' { return None; }
+        }
+    }
+    if tyre == 2 {
+        if wear != 0 || used != 0 || time != 0 || (!pits.is_empty() && pits[0] != b'0') {
+            return None;
+        }
+    } else if wear > 4 + 2 * tyre || used & (1 + tyre) == 0 {
+        return None;
+    }
+    let soft = if base == 16 { stock(fields[13])? } else { 66 };
+    let hard = if base == 16 { stock(fields[14])? } else { 66 };
+    let splash = if base == 16 { number(fields[15], 1)? == 1 } else { false };
+    let mut initial = Car { fuel, wear, tyre, used, time, stops: 0, due: false, soft, hard };
+    let mut prefix = Vec::new();
+    let mut revision: Option<Revision> = None;
+    let mut pair: Option<Branch> = None;
+    if replay || changed {
+        if tyre == 2 {
+            initial = grid(initial, number(fields[base], 1)?);
+        } else if fields[base].len() != 1 || fields[base][0] != b'-' {
+            return None;
+        }
+        if changed {
+            let prior = events(fields[base + 1], splash)?;
+            if prior.len() != flags.len() { return None; }
+            prefix = events(fields[base + 2], splash)?;
+            let actual = branch(fields[base + 3], fields[base + 4], flags.len(), tyre, prefix.len())?;
+            revision = Some(Revision { prior, actual });
+        } else {
+            prefix = events(fields[base + 1], splash)?;
+        }
+        if prefix.len() > flags.len() { return None; }
+    }
+    if paired {
+        let announce = number(fields[base], flags.len() + 1)?;
+        if announce == 0 { return None; }
+        let cut = announce - 1;
+        let alt = branch(fields[base + 1], fields[base + 2], flags.len(), tyre, cut)?;
+        for i in 0..cut {
+            if alt.flags[i] != flags[i] || alt.pits[i] != pits[i] { return None; }
+        }
+        pair = Some(alt);
+    }
+    Some(Race { pair, revision, limit, windows, stop_cap, splash, cap, initial, reserve, flags, pits,
+                replay, alternatives, profile, prefix })
+}
+
+pub fn read(line: &[u8]) -> Option<Race> {
+    if !line.is_empty() && (line[0] == b'P' || line[0] == b'R'
+        || line[0] == b'A' || line[0] == b'T' || line[0] == b'D' || line[0] == b'M') {
+        let fields: Vec<&[u8]> = line.split(|b| *b == b' ').collect();
+        return extended(&fields);
+    }
+    if line.len() < 4 || line.len() > 19 || line[0] < b'1' || line[0] > b'6'
+        || line[1] < b'0' || line[1] > line[0] || line[2] < b'0' || line[2] > line[0]
+        || !forecast(&line[3..]) {
+        return None;
+    }
+    let mut pits = Vec::new();
+    for i in 3..line.len() { pits.push(if i == 3 { b'0' } else { b'1' }); }
+    let initial = Car { fuel: (line[1] - b'0') as usize, wear: 0, tyre: 2, used: 0, time: 0,
+                        stops: 0, due: false, soft: 66, hard: 66 };
+    Some(Race { pair: None, revision: None, limit: 4096, windows: Vec::new(), stop_cap: 64, splash: false,
+                cap: (line[0] - b'0') as usize, initial,
+                reserve: (line[2] - b'0') as usize, flags: line[3..].to_vec(), pits,
+                replay: false, alternatives: false, profile: false, prefix: Vec::new() })
+}
