@@ -42,13 +42,15 @@ limited to one row must fail before any rule consumes it.
 
 | Root | Parent → candidate | Local equal | Modified / added / removed | Affected | Unaffected | Unknown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| main | 168 → 169 | 160 | 6 / 3 / 2 | 11 | 158 | 0 |
-| revision | 797 → 802 | 780 | 15 / 7 / 2 | 29 | 773 | 0 |
+| main | 174 → 175 | 166 | 6 / 3 / 2 | 11 | 164 | 0 |
+| revision | 824 → 829 | 807 | 15 / 7 / 2 | 29 | 800 | 0 |
 
 The compiler instantiates concrete methods with authored contracts even
 when the program never calls them. Both roots include `Duration::from_mins`,
 `Duration::from_hours` and their callee `Duration::from_secs`. All three
-are identical and unaffected across the repair.
+are identical and unaffected across the repair. The revision root also
+uses the same two ordered map comparisons for `Vec<u8>` and `String` on
+both sides.
 
 Two locally equal bodies in `main` and seven in `revision` still reach
 changes, including `verify_birth_v1` through `verify_records`. The latter

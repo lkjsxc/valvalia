@@ -51,13 +51,16 @@ def repair:
         $callers == ["ir:cut","ir:main"] and
         (.impact.unaffected.instances | index("ir:history_write::settle") != null)
     else
-        $definitions == [805,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
-        $partition == [29,798,0] and $sites == [57,21] and
+        $definitions == [807,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
+        $partition == [29,800,0] and $sites == [57,21] and
         any(.operation_sites[]; .identity=="ir:verify_records" and
             .removed==[] and .added==["reply(_, _)"]) and
         $callers == ["ir:birth::put","ir:cut_birth_v1","ir:join","ir:join_guarded_v1",
                      "ir:publish_birth_v1","ir:submit","ir:verify_birth_v1"] and
-        (.impact.unaffected.instances | index("ir:inspect_birth_v1") != null)
+        (.impact.unaffected.instances |
+            index("ir:inspect_birth_v1") != null and
+            index("ir:std::cmp::__valvalia_total_code<T=Vec<u8>>") != null and
+            index("ir:std::cmp::__valvalia_total_code<T=std::string::String>") != null)
     end) and
     any(.operation_sites[]; (.identity|startswith("ir:history_store::Store::open<")) and
         (.removed|index("file_truncate(_, _)") != null) and
