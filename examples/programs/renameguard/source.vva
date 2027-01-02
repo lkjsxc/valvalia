@@ -1,0 +1,143 @@
+//! Tokens own positions. All spellings, even integers, stay in the document.
+use crate::limits;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Name,
+    Integer,
+    Def,
+    Return,
+    Left,
+    Right,
+    Comma,
+    Colon,
+    Plus,
+    Equal,
+}
+
+#[derive(Clone, Copy)]
+pub struct Token {
+    pub kind: Kind,
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub column: usize,
+    pub depth: usize,
+}
+
+impl Token {
+    pub fn word<'a>(&self, text: &'a str) -> &'a str {
+        &text[self.start..self.end]
+    }
+
+    pub fn error(&self, message: &str) -> String {
+        problem(message, self.line, self.column)
+    }
+}
+
+pub fn problem(message: &str, line: usize, column: usize) -> String {
+    format!("error {message} {line} {column}\n")
+}
+
+fn reserved(name: &str) -> bool {
+    matches!(name, "and" | "as" | "assert" | "async" | "await" | "break" |
+        "class" | "continue" | "del" | "elif" | "else" | "except" | "finally" |
+        "for" | "from" | "global" | "if" | "import" | "in" | "is" | "lambda" |
+        "nonlocal" | "not" | "or" | "pass" | "raise" | "try" | "while" |
+        "with" | "yield")
+}
+
+fn letter(byte: u8) -> bool {
+    byte >= b'a' && byte <= b'z'
+}
+
+fn digit(byte: u8) -> bool {
+    byte >= b'0' && byte <= b'9'
+}
+
+fn tail(byte: u8) -> bool {
+    letter(byte) || digit(byte) || byte == b'_'
+}
+
+pub fn valid(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || !letter(bytes[0]) { return false; }
+    for b in bytes {
+        if !tail(*b) { return false; }
+    }
+    name != "def" && name != "return" && !reserved(name)
+}
+
+fn next(text: &str, at: usize, line: usize, column: usize) -> Result<(Kind, usize), String> {
+    let bytes = text.as_bytes();
+    let first = bytes[at];
+    let mut end = at + 1;
+    let kind = if letter(first) {
+        while end < bytes.len() && tail(bytes[end]) { end += 1; }
+        let word = &text[at..end];
+        if reserved(word) { return Err(problem("keyword", line, column)); }
+        match word {
+            "def" => Kind::Def,
+            "return" => Kind::Return,
+            _ => Kind::Name,
+        }
+    } else if digit(first) {
+        while end < bytes.len() && digit(bytes[end]) { end += 1; }
+        if first == b'0' && end - at > 1 {
+            return Err(problem("zero", line, column));
+        }
+        Kind::Integer
+    } else {
+        match first {
+            b'(' => Kind::Left,
+            b')' => Kind::Right,
+            b',' => Kind::Comma,
+            b':' => Kind::Colon,
+            b'+' => Kind::Plus,
+            b'=' => Kind::Equal,
+            _ => return Err(problem("character", line, column)),
+        }
+    };
+    Ok((kind, end))
+}
+
+pub fn scan(text: &str) -> Result<Vec<Token>, String> {
+    if text.len() > limits::SOURCE { return Err("error size\n".to_string()); }
+    let mut tokens = Vec::new();
+    let mut base = 0usize;
+    for (row, content) in text.split('\n').enumerate() {
+        let bytes = content.as_bytes();
+        let line = row + 1;
+        for (i, b) in bytes.iter().enumerate() {
+            if *b < 32 || *b > 126 { return Err(problem("character", line, i + 1)); }
+        }
+        let mut i = 0usize;
+        while i < bytes.len() && bytes[i] == b' ' { i += 1; }
+        let depth = i / 4;
+        if i < bytes.len() && bytes[i] != b'#' {
+            if i % 4 != 0 { return Err(problem("indent", line, i + 1)); }
+            if depth > limits::DEPTH { return Err(problem("depth", line, i + 1)); }
+        }
+        while i < bytes.len() && bytes[i] != b'#' {
+            if bytes[i] == b' ' {
+                i += 1;
+                continue;
+            }
+            if tokens.len() == limits::TOKENS { return Err(problem("tokens", line, i + 1)); }
+            let (kind, end) = next(content, i, line, i + 1)?;
+            tokens.push(Token { kind, start: base + i, end: base + end, line, column: i + 1, depth });
+            i = end;
+        }
+        base += content.len() + 1;
+    }
+    Ok(tokens)
+}
+
+pub fn listing(tokens: &[Token], text: &str) -> String {
+    let mut out = String::new();
+    for (i, t) in tokens.iter().enumerate() {
+        out.push_str(&format!("token {} {} {} {} {} {} {}\n",
+            i + 1, t.start, t.end, t.line, t.column, t.depth, t.word(text)));
+    }
+    out
+}

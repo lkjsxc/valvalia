@@ -1,0 +1,54 @@
+//! Select any byte in the identifier. Use the binding site to recover
+//! the defining spelling, even when the selected token is a read.
+use crate::syntax::{Tree, Block};
+use crate::source::{Kind, Token};
+use crate::names::{Address, describe};
+
+enum Name<'a> {
+    Found(&'a str),
+    External(&'a str),
+}
+
+impl Block {
+    fn lookup<'a>(&self, tokens: &[Token], text: &'a str, word: &str) -> Option<&'a str> {
+        for i in &self.bindings {
+            let name = tokens[*i].word(text);
+            if name == word { return Some(name); }
+        }
+        None
+    }
+}
+
+fn spelling<'a>(tree: &Tree, text: &'a str, owner: usize, word: &'a str) -> Name<'a> {
+    let block = tree.blocks.iter().find(|b| b.id == owner).unwrap();
+    match block.lookup(&tree.tokens, text, word) {
+        Some(name) => Name::Found(name),
+        None => Name::External(word),
+    }
+}
+
+pub fn select(tree: &Tree, offset: &str) -> Option<usize> {
+    let at = crate::commands::number(offset)?;
+    let i = tree.tokens.partition_point(|t| t.end <= at);
+    if i == tree.tokens.len() { return None; }
+    let token = tree.tokens[i];
+    if token.kind == Kind::Name && at >= token.start { Some(i) } else { None }
+}
+
+pub fn show(tree: &Tree, text: &str, addresses: &[Address], offset: &str) -> String {
+    let Some(i) = select(tree, offset) else { return "error selector\n".to_string(); };
+    let selected = &addresses[i];
+    let owner = *selected.path.last().unwrap();
+    let word = tree.tokens[i].word(text);
+    let identity = match spelling(tree, text, owner, word) {
+        Name::Found(name) => format!("{} {}", name, selected.id),
+        Name::External(name) => format!("{name} ?{name}"),
+    };
+    let mut report = format!("selected {} {}\n", i + 1, identity);
+    for (j, address) in addresses.iter().enumerate() {
+        if address.id != selected.id { continue; }
+        if address.id == 0 && tree.tokens[j].word(text) != word { continue; }
+        report.push_str(&describe(tree, text, j, address));
+    }
+    report
+}

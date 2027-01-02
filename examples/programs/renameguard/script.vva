@@ -1,0 +1,66 @@
+//! Preflight script limits before making changes. The only externally
+//! visible effect of the program is the completed transcript on stdout.
+use crate::commands::{self, Execute, Invalid};
+use crate::limits;
+
+pub enum Failure {
+    Limit(Invalid),
+    Open(String),
+}
+
+impl From<Invalid> for Failure {
+    fn from(error: Invalid) -> Failure { Failure::Limit(error) }
+}
+
+impl From<String> for Failure {
+    fn from(error: String) -> Failure { Failure::Open(error) }
+}
+
+impl Failure {
+    pub fn into_message(self) -> String {
+        match self {
+            Failure::Limit(error) => error.message(),
+            Failure::Open(message) => message,
+        }
+    }
+}
+
+fn check(script: &str) -> Result<(), Invalid> {
+    for byte in script.as_bytes() {
+        if *byte != b'\n' && (*byte < 32 || *byte > 126) {
+            return Err(Invalid::Encoding);
+        }
+    }
+    let mut commands = 0usize;
+    for line in script.lines() {
+        if !line.is_empty() { commands += 1; }
+        if commands > limits::COMMANDS { return Err(Invalid::TooMany); }
+    }
+    Ok(())
+}
+
+fn append(out: &mut String, answer: String) -> Result<(), Invalid> {
+    if answer.len() > limits::OUTPUT - out.len() {
+        return Err(Invalid::Output);
+    }
+    out.push_str(&answer);
+    Ok(())
+}
+
+pub fn run(text: String, script: &str) -> Result<String, Failure> {
+    let mut owner = crate::document::Session::open(text)?;
+    check(script)?;
+    let mut out = String::new();
+    for line in script.lines() {
+        if line.is_empty() { continue; }
+        let response = match commands::parse(line) {
+            Ok(command) => match owner.execute(command) {
+                Ok(report) => report,
+                Err(message) => message,
+            },
+            Err(reason) => reason.message(),
+        };
+        append(&mut out, response)?;
+    }
+    Ok(out)
+}

@@ -1,0 +1,47 @@
+//! Replace a complete module statement including the last line's comment.
+//! Leave the existing line ending and the gap before the next statement.
+use crate::document::Snapshot;
+use crate::limits;
+use crate::syntax::{self, Tree};
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub fn select(tree: &Tree, text: &str, ordinal: usize) -> Result<Span, String> {
+    if ordinal == 0 || ordinal > tree.statements.len() {
+        return Err("error statement\n".to_string());
+    }
+    let stmt = tree.statements[ordinal - 1];
+    let start = tree.tokens[stmt.start].start;
+    let mut end = tree.tokens[stmt.end - 1].end;
+    let bytes = text.as_bytes();
+    while end < text.len() && bytes[end] != b'\n' {
+        end += 1;
+    }
+    Ok(Span { start, end })
+}
+
+pub fn substitute(text: &str, range: Span, replacement: &str) -> Result<String, String> {
+    let bytes = text.len() - (range.end - range.start) + replacement.len();
+    if bytes > limits::SOURCE { return Err("error size\n".to_string()); }
+    let mut next = String::with_capacity(bytes);
+    next.push_str(&text[..range.start]);
+    next.push_str(replacement);
+    next.push_str(&text[range.end..]);
+    Ok(next)
+}
+
+pub fn prepare(old: &Snapshot, args: &str) -> Result<String, String> {
+    let (number, encoded) = args.split_once(' ').ok_or("error command\n".to_string())?;
+    let ordinal = crate::commands::number(number).ok_or("error statement\n".to_string())?;
+    let span = select(&old.tree, &old.text, ordinal)?;
+    let replacement = encoded.replace("|", "\n");
+    let parsed = syntax::parse(&replacement)?;
+    if parsed.statements.len() != 1 {
+        return Err("error statement\n".to_string());
+    }
+    substitute(&old.text, span, &replacement)
+}

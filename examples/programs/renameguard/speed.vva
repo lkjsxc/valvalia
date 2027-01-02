@@ -1,0 +1,92 @@
+//! Separate measurement entry. The editing program needs no clock.
+mod cache;
+mod grammar;
+mod input;
+mod limits;
+mod names;
+mod source;
+mod syntax;
+
+use crate::cache::{Cache, Stats, refresh, assemble};
+use crate::syntax::Tree;
+
+struct Revision {
+    text: String,
+    tree: Tree,
+}
+
+fn load(files: &mut ReadDirectory, name: &[u8]) -> Result<Revision, String> {
+    let text = input::read(files, name, limits::SOURCE)?;
+    let tree = syntax::parse(&text)?;
+    Ok(Revision { text, tree })
+}
+
+fn produce(rev: &Revision, prior: Cache, reuse: bool) -> Cache {
+    if reuse {
+        refresh(&rev.tree, &rev.text, prior.functions)
+    } else {
+        refresh(&rev.tree, &rev.text, Vec::new())
+    }
+}
+
+// The fixture driver checks these rows against the independent oracle.
+// Also check the cache against the uncached resolver inside this entry.
+fn check(rev: &Revision, previous: Cache, out: &mut Stdout) -> Cache {
+    let next = produce(rev, previous, true);
+    let resolved = assemble(&rev.tree, &rev.text, &next.functions);
+    assert!(cache::matches(&rev.tree, &rev.text, &resolved));
+    let rows = names::all(&rev.tree, &rev.text, &resolved);
+    out.write(rows.as_bytes());
+    next
+}
+
+fn measure(clock: &mut Clock, revisions: &[Revision], count: usize, reuse: bool) -> String {
+    let initial = &revisions[0];
+    let mut last = refresh(&initial.tree, &initial.text, Vec::new());
+    let mut total = Stats::zero();
+    let mut consumed = 0usize;
+    let start = clock.nanoseconds().unwrap();
+    for r in 0..count {
+        let next = &revisions[(r + 1) % 2];
+        last = produce(next, last, reuse);
+        let rows = assemble(&next.tree, &next.text, &last.functions);
+        consumed += rows.len();
+        total.visited += last.stats.visited;
+        total.hits += last.stats.hits;
+        total.rebased += last.stats.rebased;
+        total.bytes += last.stats.bytes;
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    assert!(consumed == count / 2 * (initial.tree.tokens.len() + revisions[1].tree.tokens.len()));
+    let mode = if reuse { "reuse" } else { "cold" };
+    format!("{} {} {} {} {} {}\n", mode, total.visited, total.hits, total.rebased, total.bytes, elapsed)
+}
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout, mut clock: Clock) {
+    let paths = args.args();
+    if paths.len() != 7 {
+        out.write(b"error arguments\n");
+        return;
+    }
+    let count = std::str::from_utf8(&paths[0]).unwrap_or("").parse::<usize>().unwrap_or(0);
+    if count == 0 || count > 10000 || count % 2 != 0 {
+        out.write(b"error count\n");
+        return;
+    }
+    for i in 0..3 {
+        let Ok(a) = load(&mut files, &paths[1 + 2*i]) else {
+            out.write(b"error first\n");
+            return;
+        };
+        let Ok(b) = load(&mut files, &paths[2 + 2*i]) else {
+            out.write(b"error second\n");
+            return;
+        };
+        let first = refresh(&a.tree, &a.text, Vec::new());
+        let second = check(&b, first, &mut out);
+        check(&a, second, &mut out);
+        let revisions = vec![a, b];
+        out.write(measure(&mut clock, &revisions, count, false).as_bytes());
+        out.write(measure(&mut clock, &revisions, count, true).as_bytes());
+    }
+}

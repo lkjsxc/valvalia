@@ -1,0 +1,179 @@
+//! Summaries own the previous projection. An exact text match alone is
+//! insufficient: a missing global might have become bound, or vice versa.
+use crate::names::{self, Address};
+use crate::syntax::{Tree, Statement};
+use crate::source::Kind;
+
+#[derive(Clone)]
+pub struct Dependency {
+    pub name: String,
+    pub binding: usize,
+}
+
+#[derive(Clone)]
+pub struct Entry {
+    pub offset: usize,
+    pub address: Address,
+}
+
+#[derive(Clone)]
+pub struct Function {
+    pub source: String,
+    pub start: usize,
+    pub byte: usize,
+    pub dependencies: Vec<Dependency>,
+    pub entries: Vec<Entry>,
+}
+
+impl Function {
+    fn record(&mut self, tree: &Tree, text: &str, i: usize, address: Address) {
+        if *address.path.last().unwrap() == 0 {
+            let name = tree.tokens[i].word(text);
+            if !self.dependencies.iter().any(|d| d.name.as_str() == name) {
+                self.dependencies.push(Dependency { name: name.to_string(), binding: address.id });
+            }
+        }
+        self.entries.push(Entry { offset: i - self.start, address });
+    }
+
+    pub fn valid(&self, tree: &Tree, text: &str, stmt: Statement) -> bool {
+        if self.source.as_str() != projection(tree, text, stmt) { return false; }
+        for d in &self.dependencies {
+            let binding = names::local(tree, text, 0, &d.name);
+            if d.binding != binding { return false; }
+        }
+        true
+    }
+
+    // Count bytes of an explicit encoding, independent of container capacity.
+    // Three words for the function header, two plus spelling per dependency,
+    // three plus path length per occurrence. All words are eight bytes.
+    pub fn bytes(&self) -> usize {
+        let mut size = 24 + self.source.len();
+        for dep in &self.dependencies { size += 16 + dep.name.len(); }
+        for row in &self.entries { size += 24 + 8 * row.address.path.len(); }
+        size
+    }
+
+    pub fn rebase(&mut self, start: usize, byte: usize) {
+        if start != self.start {
+            for entry in &mut self.entries {
+                let address = &mut entry.address;
+                if *address.path.last().unwrap() != 0 {
+                    address.id = address.id - self.start + start;
+                }
+                for scope in &mut address.path {
+                    if *scope > 0 { *scope = *scope - self.start + start; }
+                }
+            }
+        }
+        self.start = start;
+        self.byte = byte;
+    }
+}
+
+pub fn projection<'a>(tree: &Tree, text: &'a str, stmt: Statement) -> &'a str {
+    let start = tree.tokens[stmt.start].start;
+    let end = tree.tokens[stmt.end - 1].end;
+    &text[start..end]
+}
+
+// The top-level function's own name belongs to the module. Its parameters
+// and all the nested functions, including their names, belong to this unit.
+pub fn summarize(tree: &Tree, text: &str, stmt: Statement) -> Function {
+    let mut function = Function {
+        source: projection(tree, text, stmt).to_string(),
+        start: stmt.start,
+        byte: tree.tokens[stmt.start].start,
+        dependencies: Vec::new(),
+        entries: Vec::new(),
+    };
+    for i in stmt.start..stmt.end {
+        if tree.tokens[i].kind == Kind::Name && tree.sites[i].scope != 0 {
+            function.record(tree, text, i, names::resolve(tree, text, i));
+        }
+    }
+    function
+}
+
+#[derive(Clone)]
+pub struct Stats {
+    pub visited: usize,
+    pub hits: usize,
+    pub rebased: usize,
+    pub bytes: usize,
+}
+
+impl Stats {
+    pub fn zero() -> Self {
+        Stats { visited: 0, hits: 0, rebased: 0, bytes: 0 }
+    }
+
+    pub fn report(&self) -> String {
+        format!("cache {} {} {} {}\n", self.visited, self.hits, self.rebased, self.bytes)
+    }
+}
+
+pub struct Cache {
+    pub functions: Vec<Function>,
+    pub reused: Vec<bool>,
+    pub stats: Stats,
+}
+
+pub fn refresh(tree: &Tree, text: &str, old: Vec<Function>) -> Cache {
+    let mut candidates = old.into_iter();
+    let mut functions = Vec::new();
+    let mut reused = Vec::new();
+    let mut stats = Stats::zero();
+    for stmt in &tree.statements {
+        if stmt.function == 0 { continue; }
+        let previous = candidates.next();
+        let hit = match &previous {
+            Some(item) => item.valid(tree, text, *stmt),
+            None => false,
+        };
+        let function = if hit {
+            stats.hits += 1;
+            let byte = tree.tokens[stmt.start].start;
+            let mut saved = previous.unwrap();
+            if saved.start != stmt.start || saved.byte != byte {
+                stats.rebased += stmt.end - stmt.start;
+                saved.rebase(stmt.start, byte);
+            }
+            saved
+        } else {
+            stats.visited += 1;
+            summarize(tree, text, *stmt)
+        };
+        stats.bytes += function.bytes();
+        reused.push(hit);
+        functions.push(function);
+    }
+    Cache { functions, reused, stats }
+}
+
+pub fn assemble(tree: &Tree, text: &str, summaries: &[Function]) -> Vec<Address> {
+    let mut out = Vec::with_capacity(tree.tokens.len());
+    for (i, site) in tree.sites.iter().enumerate() {
+        if site.scope == 0 && tree.tokens[i].kind == Kind::Name {
+            out.push(names::resolve(tree, text, i));
+        } else {
+            out.push(Address::empty());
+        }
+    }
+    for function in summaries {
+        for entry in &function.entries {
+            out[function.start + entry.offset] = entry.address.clone();
+        }
+    }
+    out
+}
+
+pub fn matches(tree: &Tree, text: &str, addresses: &[Address]) -> bool {
+    if tree.tokens.len() != addresses.len() { return false; }
+    for (i, address) in addresses.iter().enumerate() {
+        let check = names::resolve(tree, text, i);
+        if check.id != address.id || check.path != address.path { return false; }
+    }
+    true
+}

@@ -1,0 +1,8 @@
+//! Bounds for one source and one sequence of commands.
+pub const SOURCE: usize = 8192;
+pub const SCRIPT: usize = 16384;
+pub const COMMANDS: usize = 128;
+pub const TOKENS: usize = 1024;
+pub const DEPTH: usize = 16;
+pub const OUTPUT: usize = 1048576;
+pub const PAIRS: usize = 64;

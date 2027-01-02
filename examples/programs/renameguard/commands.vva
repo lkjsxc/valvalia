@@ -1,0 +1,88 @@
+//! Script syntax is separate from Python syntax. Delay parsing preview
+//! arguments until the session has issued its request number.
+use crate::workers::{Fault, Order};
+
+pub enum Command<'a> {
+    Tokens,
+    Names,
+    Inspect(&'a str),
+    Export,
+    Preview(&'a str),
+    Apply(&'a str),
+    Replace(&'a str),
+    Undo,
+    Reopen,
+    State,
+    Audit,
+    Review,
+    Explain,
+    Slots,
+    Schedule(Order),
+    Inject(Fault),
+}
+
+pub enum Invalid {
+    Syntax,
+    Encoding,
+    TooMany,
+    Output,
+}
+
+impl Invalid {
+    pub fn message(self) -> String {
+        match self {
+            Invalid::Syntax => "error command\n".to_string(),
+            Invalid::Encoding => "error script\n".to_string(),
+            Invalid::TooMany => "error commands\n".to_string(),
+            Invalid::Output => "error output\n".to_string(),
+        }
+    }
+}
+
+pub fn number(word: &str) -> Option<usize> {
+    if word.is_empty() { return None; }
+    for b in word.as_bytes() {
+        if *b < b'0' || *b > b'9' { return None; }
+    }
+    word.parse::<usize>().ok()
+}
+
+pub fn parse(line: &str) -> Result<Command<'_>, Invalid> {
+    match line {
+        "tokens" => Ok(Command::Tokens),
+        "names" => Ok(Command::Names),
+        "export" => Ok(Command::Export),
+        "state" => Ok(Command::State),
+        "undo" => Ok(Command::Undo),
+        "reopen" => Ok(Command::Reopen),
+        "explain" => Ok(Command::Explain),
+        "review" => Ok(Command::Review),
+        "audit" => Ok(Command::Audit),
+        "slots" => Ok(Command::Slots),
+        "schedule serial" => Ok(Command::Schedule(Order::Serial)),
+        "schedule pair" => Ok(Command::Schedule(Order::Pair)),
+        "schedule reverse" => Ok(Command::Schedule(Order::Reverse)),
+        "inject stale" => Ok(Command::Inject(Fault::Stale)),
+        "inject content" => Ok(Command::Inject(Fault::Content)),
+        "inject route" => Ok(Command::Inject(Fault::Route)),
+        "inject dependency" => Ok(Command::Inject(Fault::Dependency)),
+        "inject duplicate" => Ok(Command::Inject(Fault::Duplicate)),
+        _ => {
+            let (verb, args) = line.split_once(' ').ok_or(Invalid::Syntax)?;
+            match verb {
+                "inspect" => Ok(Command::Inspect(args)),
+                "preview" => Ok(Command::Preview(args)),
+                "apply" => Ok(Command::Apply(args)),
+                "replace" => Ok(Command::Replace(args)),
+                _ => Err(Invalid::Syntax),
+            }
+        }
+    }
+}
+
+// The session owns the only mutable state. Returning a reply never grants
+// a command authority to write a file or open an additional input.
+pub trait Execute {
+    type Error;
+    fn execute(&mut self, command: Command) -> Result<String, Self::Error>;
+}

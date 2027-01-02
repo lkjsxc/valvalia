@@ -1,0 +1,44 @@
+//! Each pair of read-only input files opens an independent document.
+mod alignment;
+mod audit;
+mod commands;
+mod script;
+mod input;
+use crate::input::read;
+mod document;
+mod slots;
+mod workers;
+mod reconcile;
+mod validate;
+mod replace;
+mod cache;
+mod index;
+mod conflict;
+mod diagnosis;
+mod edits;
+mod inspect;
+mod names;
+mod limits;
+mod source;
+mod grammar;
+mod syntax;
+
+fn pair(files: &mut ReadDirectory, src: &[u8], cmd: &[u8]) -> Result<String, String> {
+    let text = read(files, src, limits::SOURCE)?;
+    let script = read(files, cmd, limits::SCRIPT)?;
+    script::run(text, &script).map_err(|failure| failure.into_message())
+}
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout, threads: Threads) {
+    let paths = args.args();
+    if paths.is_empty() || paths.len() % 2 != 0 || paths.len() > limits::PAIRS * 2 {
+        out.write(b"error arguments\n");
+        return;
+    }
+    for i in 0..paths.len() / 2 {
+        let result = pair(&mut files, &paths[i * 2], &paths[i * 2 + 1]);
+        let report = match result { Ok(s) => s, Err(e) => e };
+        out.write(report.as_bytes());
+        out.write(b"end\n");
+    }
+}

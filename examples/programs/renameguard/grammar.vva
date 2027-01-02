@@ -1,0 +1,84 @@
+//! A statement occupies one physical line. Expressions may nest inside
+//! parentheses or arguments. Only names can stand in callee position.
+use crate::source::{Kind, Token, problem};
+use crate::limits;
+
+pub struct Line {
+    pub tokens: Vec<Token>,
+    pub at: usize,
+}
+
+impl Line {
+    pub fn done(&self) -> bool {
+        self.at == self.tokens.len()
+    }
+
+    pub fn error(&self, what: &str) -> String {
+        if self.done() {
+            let last = self.tokens[self.at - 1];
+            return problem(what, last.line, last.column + (last.end - last.start));
+        }
+        self.tokens[self.at].error(what)
+    }
+
+    pub fn eat(&mut self, kind: Kind) -> bool {
+        if !self.done() && self.tokens[self.at].kind == kind {
+            self.at += 1;
+            return true;
+        }
+        false
+    }
+
+    pub fn need(&mut self, kind: Kind) -> Result<(), String> {
+        if !self.eat(kind) { return Err(self.error("syntax")); }
+        Ok(())
+    }
+
+    pub fn parameters(&mut self, text: &str) -> Result<Vec<usize>, String> {
+        self.need(Kind::Left)?;
+        let mut found: Vec<usize> = Vec::new();
+        if !self.eat(Kind::Right) {
+            loop {
+                let pos = self.at;
+                self.need(Kind::Name)?;
+                let param = self.tokens[pos];
+                for old in &found {
+                    if self.tokens[*old].word(text) == param.word(text) {
+                        return Err(param.error("duplicate"));
+                    }
+                }
+                found.push(pos);
+                if !self.eat(Kind::Comma) { break; }
+            }
+            self.need(Kind::Right)?;
+        }
+        self.need(Kind::Colon)?;
+        Ok(found)
+    }
+
+    fn atom(&mut self, depth: usize) -> Result<(), String> {
+        if self.eat(Kind::Integer) { return Ok(()); }
+        if self.eat(Kind::Left) {
+            self.expression(depth + 1)?;
+            return self.need(Kind::Right);
+        }
+        self.need(Kind::Name)?;
+        if self.eat(Kind::Left) && !self.eat(Kind::Right) {
+            loop {
+                self.expression(depth + 1)?;
+                if !self.eat(Kind::Comma) { break; }
+            }
+            self.need(Kind::Right)?;
+        }
+        Ok(())
+    }
+
+    pub fn expression(&mut self, depth: usize) -> Result<(), String> {
+        if depth > limits::DEPTH { return Err(self.error("expression")); }
+        self.atom(depth)?;
+        while self.eat(Kind::Plus) {
+            self.atom(depth)?;
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,200 @@
+//! The owner publishes a replacement snapshot only after every check.
+//! Request numbers are session-wide and advance even on rejected attempts.
+use crate::commands::{Command, Execute};
+use crate::slots::Ledger;
+use crate::reconcile::Coordinator;
+use crate::edits::{self, Draft};
+use crate::names::{self, Address};
+use crate::syntax::{self, Tree};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Tag {
+    pub document: usize,
+    pub revision: usize,
+    pub request: usize,
+}
+
+impl Tag {
+    pub fn label(&self) -> String {
+        format!("{} {} {}", self.document, self.revision, self.request)
+    }
+}
+
+pub struct Snapshot {
+    pub text: String,
+    pub tree: Tree,
+    pub addresses: Vec<Address>,
+    pub cache: crate::cache::Cache,
+    pub index: crate::index::Summary,
+}
+
+impl Snapshot {
+    pub fn build(text: String, previous: &mut Vec<crate::cache::Function>) -> Result<Self, String> {
+        let tree = syntax::parse(&text)?;
+        // Parsing is the last fallible step. Now transfer the old summaries.
+        let old = std::mem::take(previous);
+        let cache = crate::cache::refresh(&tree, &text, old);
+        Ok(Self::assemble(text, tree, cache))
+    }
+
+    fn assemble(text: String, tree: Tree, cache: crate::cache::Cache) -> Self {
+        let addresses = crate::cache::assemble(&tree, &text, &cache.functions);
+        let index = crate::index::rebuild(&tree, &text, &cache.reused);
+        Snapshot { text, tree, addresses, cache, index }
+    }
+
+    pub fn export(&self) -> String {
+        format!("bytes {}\n{}\n", self.text.len(), self.text)
+    }
+
+    fn inspect(&self, selector: &str) -> String {
+        crate::inspect::show(&self.tree, &self.text, &self.addresses, selector)
+    }
+}
+
+pub struct Pending {
+    pub tag: Tag,
+    pub source: String,
+    pub draft: Draft,
+    pub cache: crate::cache::Cache,
+}
+
+pub struct Session {
+    tag: Tag,
+    current: Snapshot,
+    history: Vec<String>,
+    pending: Option<Pending>,
+    ledger: Ledger,
+    coordinator: Coordinator,
+}
+
+impl Session {
+    pub fn open(text: String) -> Result<Self, String> {
+        let current = Snapshot::build(text, &mut Vec::new())?;
+        let tag = Tag { document: 1, revision: 0, request: 0 };
+        let ledger = Ledger::partition(&current.tree, tag, 0);
+        Ok(Session {
+            tag,
+            ledger,
+            coordinator: Coordinator::new(),
+            current,
+            history: Vec::new(),
+            pending: None,
+        })
+    }
+
+    fn state(&self) -> String {
+        format!("state {} {}\n", self.tag.document, self.tag.revision)
+    }
+
+    fn preview(&mut self, args: &str) -> String {
+        self.tag.request += 1;
+        self.pending = None;
+        self.coordinator.details = None;
+        let old = &self.current;
+        let mut response = format!("request {}\n", self.tag.label());
+        match edits::preview(&old.tree, &old.text, &old.addresses, args) {
+            Err(error) => response.push_str(&error),
+            Ok(draft) => {
+                match self.coordinator.check(old, &draft, &self.ledger, self.tag) {
+                    Ok(cache) => {
+                        response.push_str(&draft.report());
+                        self.pending = Some(Pending {
+                            tag: self.tag,
+                            source: old.text.clone(),
+                            draft,
+                            cache,
+                        });
+                    }
+                    Err(message) => response.push_str(&message),
+                }
+            }
+        }
+        response
+    }
+
+    fn install(&mut self, next: Snapshot, save: bool, applied: usize) -> String {
+        if save { self.history.push(self.current.text.clone()); }
+        self.pending = None;
+        self.coordinator.details = None;
+        self.current = next;
+        self.tag.revision += 1;
+        self.ledger = Ledger::partition(&self.current.tree, self.tag, applied);
+        self.state()
+    }
+
+    fn apply(&mut self, label: &str) -> Result<String, String> {
+        let Some(ref candidate) = self.pending else {
+            return Err("error stale\n".to_string());
+        };
+        if candidate.tag != self.tag || candidate.tag.label() != label ||
+                candidate.source != self.current.text {
+            return Err("error stale\n".to_string());
+        }
+        let text = edits::splice(&self.current.text, &candidate.draft.edits)?;
+        if text != candidate.draft.text { return Err("error source\n".to_string()); }
+        let accepted = self.pending.take().unwrap();
+        let next = Snapshot::assemble(text, accepted.draft.tree, accepted.cache);
+        let request = self.tag.request;
+        Ok(self.install(next, true, request))
+    }
+
+    fn undo(&mut self) -> Result<String, String> {
+        let Some(previous) = self.history.last() else {
+            return Err("error history\n".to_string());
+        };
+        let next = Snapshot::build(previous.clone(), &mut self.current.cache.functions)?;
+        self.history.pop();
+        Ok(self.install(next, false, 0))
+    }
+
+    fn reopen(&mut self) -> String {
+        self.pending = None;
+        self.coordinator.details = None;
+        self.history.clear();
+        self.tag.document += 1;
+        self.tag.revision = 0;
+        self.ledger = Ledger::partition(&self.current.tree, self.tag, 0);
+        self.state()
+    }
+}
+
+impl Execute for Session {
+    type Error = String;
+
+    fn execute(&mut self, command: Command) -> Result<String, String> {
+        let answer = match command {
+            Command::Slots => self.ledger.report(),
+            Command::Schedule(order) => {
+                self.coordinator.order = order;
+                "ok\n".to_string()
+            }
+            Command::Inject(fault) => {
+                self.coordinator.fault = fault;
+                "ok\n".to_string()
+            }
+            Command::Audit => return crate::audit::check(&self.current, self.tag,
+                &self.ledger, &self.pending),
+            Command::Explain => match &self.coordinator.details {
+                Some(message) => message.clone(),
+                None => "no conflict\n".to_string(),
+            },
+            Command::Review => return crate::audit::review(&self.current, self.tag, &self.pending),
+            Command::Names => names::all(&self.current.tree, &self.current.text, &self.current.addresses),
+            Command::Tokens => crate::source::listing(&self.current.tree.tokens, &self.current.text),
+            Command::Export => self.current.export(),
+            Command::State => self.state(),
+            Command::Replace(args) => {
+                let text = crate::replace::prepare(&self.current, args)?;
+                let next = Snapshot::build(text, &mut self.current.cache.functions)?;
+                self.install(next, true, 0)
+            }
+            Command::Undo => return self.undo(),
+            Command::Reopen => self.reopen(),
+            Command::Preview(args) => self.preview(args),
+            Command::Inspect(args) => self.current.inspect(args),
+            Command::Apply(args) => return self.apply(args),
+        };
+        Ok(answer)
+    }
+}

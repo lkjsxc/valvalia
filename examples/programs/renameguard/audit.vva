@@ -1,0 +1,107 @@
+//! Cold checks are explicit commands. No checks here are in the timed
+//! resolution path. They cover the open version and any pending proposal.
+use crate::alignment;
+use crate::cache::{self, Cache, Function};
+use crate::document::{Pending, Snapshot, Tag};
+use crate::names::{self, Address};
+use crate::slots::Ledger;
+use crate::syntax::{self, Tree};
+
+fn equal(a: &Function, b: &Function) -> bool {
+    if a.start != b.start || a.byte != b.byte || a.source != b.source ||
+            a.entries.len() != b.entries.len() ||
+            a.dependencies.len() != b.dependencies.len() {
+        return false;
+    }
+    for (i, row) in a.entries.iter().enumerate() {
+        let other = &b.entries[i];
+        if row.offset != other.offset || row.address.id != other.address.id ||
+                row.address.path != other.address.path {
+            return false;
+        }
+    }
+    for (i, dep) in a.dependencies.iter().enumerate() {
+        let other = &b.dependencies[i];
+        if dep.name != other.name || dep.binding != other.binding { return false; }
+    }
+    true
+}
+
+// Check summary contents as well as the materialized rows. A reply can
+// describe every lookup correctly and still omit a dependency needed by
+// the next request.
+fn summaries(tree: &Tree, text: &str, saved: &Cache) -> bool {
+    let mut count = 0usize;
+    let mut hits = 0usize;
+    let mut bytes = 0usize;
+    if saved.reused.len() != saved.functions.len() { return false; }
+    for statement in &tree.statements {
+        if statement.function == 0 { continue; }
+        if count >= saved.functions.len() { return false; }
+        let cold = cache::summarize(tree, text, *statement);
+        if !equal(&saved.functions[count], &cold) { return false; }
+        if saved.reused[count] { hits += 1; }
+        bytes += cold.bytes();
+        count += 1;
+    }
+    count == saved.functions.len() && saved.stats.hits == hits &&
+        saved.stats.visited == count - hits && saved.stats.bytes == bytes
+}
+
+fn snapshot(old: &Snapshot, tag: Tag, ledger: &Ledger) -> Result<(), String> {
+    let cold = syntax::parse(&old.text)?;
+    if !alignment::identical(&old.tree, &cold) {
+        return Err("error tree\n".to_string());
+    }
+    if !ledger.consistent(&cold, &old.cache.functions, tag) {
+        return Err("error ledger\n".to_string());
+    }
+    if !summaries(&cold, &old.text, &old.cache) ||
+            !crate::index::verify(&cold, &old.text, &old.addresses) {
+        return Err("error index\n".to_string());
+    }
+    Ok(())
+}
+
+fn proposal(old: &Snapshot, tag: Tag, candidate: &Pending) -> Result<Vec<Address>, String> {
+    if tag != candidate.tag || old.text != candidate.source {
+        return Err("error stale\n".to_string());
+    }
+    let draft = &candidate.draft;
+    let cold = syntax::parse(&draft.text)?;
+    if !alignment::identical(&draft.tree, &cold) || !alignment::substitutions(old, draft) {
+        return Err("error alignment\n".to_string());
+    }
+    if !summaries(&cold, &draft.text, &candidate.cache) {
+        return Err("error summary\n".to_string());
+    }
+    let addresses = cache::assemble(&cold, &draft.text, &candidate.cache.functions);
+    if !crate::index::verify(&cold, &draft.text, &addresses) {
+        return Err("error index\n".to_string());
+    }
+    crate::conflict::verify(&old.tree, &old.text, &old.addresses, draft)?;
+    Ok(addresses)
+}
+
+pub fn check(old: &Snapshot, tag: Tag, ledger: &Ledger, pending: &Option<Pending>)
+        -> Result<String, String> {
+    snapshot(old, tag, ledger)?;
+    if let Some(candidate) = pending {
+        proposal(old, tag, candidate)?;
+    }
+    let idx = &old.index;
+    Ok(format!("index {} {} {} {}\n{}", idx.total, idx.sites, idx.survivor,
+        idx.retained, old.cache.stats.report()))
+}
+
+// This is a read-only preview of the proposed file, never a new revision.
+pub fn review(old: &Snapshot, tag: Tag, pending: &Option<Pending>) -> Result<String, String> {
+    let Some(candidate) = pending else { return Ok("no preview\n".to_string()); };
+    let addresses = proposal(old, tag, candidate)?;
+    let draft = &candidate.draft;
+    let mut answer = format!("review {}\n", tag.label());
+    answer.push_str(&crate::source::listing(&draft.tree.tokens, &draft.text));
+    answer.push_str(&names::all(&draft.tree, &draft.text, &addresses));
+    answer.push_str(&format!("bytes {}\n{}\n", draft.text.len(), draft.text));
+    Ok(answer)
+}

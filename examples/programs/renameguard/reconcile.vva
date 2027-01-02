@@ -1,0 +1,119 @@
+//! The owner is responsible for module sites, validation and the final
+//! choice of conflict. Arrival order never decides which token is reported.
+use crate::cache::{Cache, Stats};
+use crate::document::{Snapshot, Tag};
+use crate::edits::Draft;
+use crate::slots::Ledger;
+use crate::workers::{self, Batch, Fault, Order, Round};
+
+pub struct Coordinator {
+    pub order: Order,
+    pub fault: Fault,
+    rejected: Option<Batch>,
+    pub details: Option<String>,
+}
+
+impl Coordinator {
+    pub fn new() -> Self {
+        Coordinator { order: Order::Pair, fault: Fault::None, rejected: None, details: None }
+    }
+
+    // Test transport failures only after both results have been joined.
+    fn deliver(&mut self, first: Batch, second: Batch) -> Result<(Batch, Batch), String> {
+        let mut a = first;
+        let b = second;
+        let fault = self.fault;
+        self.fault = Fault::None;
+        match fault {
+            Fault::None => {}
+            Fault::Stale => {
+                let Some(old) = self.rejected.take() else {
+                    return Err("error replay\n".to_string());
+                };
+                a = old;
+            }
+            Fault::Duplicate => a.slot = b.slot,
+            Fault::Route => {
+                // The binding id is still correct. Only the lookup path changes.
+                let mut changed = false;
+                for update in &mut a.updates {
+                    if !update.summary.entries.is_empty() {
+                        update.summary.entries[0].address.path.push(0);
+                        changed = true;
+                        break;
+                    }
+                }
+                if !changed { return Err("error inject\n".to_string()); }
+            }
+            Fault::Dependency => {
+                // Keep every occurrence correct, but lose one module lookup.
+                let mut changed = false;
+                for update in &mut a.updates {
+                    if update.summary.dependencies.pop().is_some() {
+                        changed = true;
+                        break;
+                    }
+                }
+                if !changed { return Err("error inject\n".to_string()); }
+            }
+            Fault::Content => {
+                // A valid tag and a fabricated conflict at the end.
+                a.conflicts.push(0);
+            }
+        }
+        if self.order == Order::Reverse { Ok((b, a)) } else { Ok((a, b)) }
+    }
+
+    pub fn check(&mut self, old: &Snapshot, draft: &Draft, ledger: &Ledger,
+                 tag: Tag) -> Result<Cache, String> {
+        if !ledger.consistent(&old.tree, &old.cache.functions, tag) {
+            return Err("error ledger\n".to_string());
+        }
+        if !crate::alignment::substitutions(old, draft) {
+            return Err("error alignment\n".to_string());
+        }
+        let mut round = Round { old, draft, ledger, tag, replies: None };
+        let (first, second) = workers::dispatch(&mut round, self.order);
+        let (a, b) = self.deliver(first, second)?;
+        if a.slot == b.slot { return Err("error reply-slot\n".to_string()); }
+        crate::validate::batch(&round, &a)?;
+        crate::validate::batch(&round, &b)?;
+        if let Some(report) = crate::diagnosis::combine(&round, &a.conflicts, &b.conflicts) {
+            self.details = Some(report.details);
+            // Retain the actual rejected slot-zero message for replay tests.
+            self.rejected = if a.slot == 0 { Some(a) } else { Some(b) };
+            return Err(report.first);
+        }
+        if a.slot == 0 {
+            Ok(merge(old, draft, a, b))
+        } else {
+            Ok(merge(old, draft, b, a))
+        }
+    }
+}
+
+fn merge(old: &Snapshot, draft: &Draft, even: Batch, odd: Batch) -> Cache {
+    let mut a = even.updates.into_iter();
+    let mut b = odd.updates.into_iter();
+    let mut stats = Stats::zero();
+    let mut functions = Vec::new();
+    let mut reused = Vec::new();
+    for (i, previous) in old.cache.functions.iter().enumerate() {
+        let update = if i % 2 == 0 { a.next().unwrap() } else { b.next().unwrap() };
+        if update.hit {
+            stats.hits += 1;
+            if previous.byte != update.summary.byte || previous.start != update.summary.start {
+                let block = draft.tree.tokens[update.summary.start];
+                let end = block.start + update.summary.source.len();
+                let stop = draft.tree.tokens.partition_point(|t| t.start < end);
+                stats.rebased += stop - update.summary.start;
+            }
+        } else {
+            stats.visited += 1;
+        }
+        stats.bytes += update.summary.bytes();
+        reused.push(update.hit);
+        functions.push(update.summary);
+    }
+    Cache { functions, reused, stats }
+}
