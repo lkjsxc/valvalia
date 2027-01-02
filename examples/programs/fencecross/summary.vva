@@ -1,0 +1,77 @@
+use crate::model::Route;
+use crate::report::Report;
+use crate::time::{tick, Time};
+use crate::total;
+use crate::visits::{Run, Stay};
+
+pub trait Measure {
+    type Value;
+    fn value(&self) -> Self::Value;
+}
+
+fn bucket<T: Measure<Value = Time>>(item: &T, key: &dyn Fn(Time) -> usize) -> usize {
+    key(item.value())
+}
+
+fn classify(duration: Time, limits: &[i64]) -> usize {
+    let mut i = 0usize;
+    while i < limits.len() && !duration.before(tick(limits[i])) {
+        i += 1;
+    }
+    i
+}
+
+fn summary(
+    name: &str,
+    stays: &[Stay],
+    dwell: i64,
+    bins: usize,
+    key: &dyn Fn(Time) -> usize,
+) -> String {
+    let mut total = total::zero();
+    let mut count = 0usize;
+    let mut best: Option<Stay> = None;
+    let mut histogram = vec![0usize; bins + 1];
+    for stay in stays {
+        let duration = stay.duration();
+        total.add(duration);
+        if !duration.before(tick(dwell)) {
+            count += 1;
+        }
+        let bin = bucket(stay, key);
+        histogram[bin] += 1;
+        // Stays arrive in order. Strict improvement keeps the first tie.
+        if best.is_none() || best.unwrap().duration().before(duration) {
+            best = Some(*stay);
+        }
+    }
+    let mut line = format!("total {} {} {}", name, total.text(), count);
+    if let Some(stay) = best {
+        line.push_str(&format!(
+            " {} {}",
+            stay.start.text(),
+            stay.duration().text()
+        ));
+    } else {
+        line.push_str(" - -");
+    }
+    for n in histogram {
+        line.push_str(&format!(" {}", n));
+    }
+    line
+}
+
+pub fn write(out: &mut Report, route: &Route, run: &Run) {
+    let bounds = &route.bins;
+    let key = |d: Time| classify(d, bounds);
+    for i in 0..run.tracks.len() {
+        let zone = &route.zones[i];
+        out.add(&summary(
+            &zone.name,
+            &run.tracks[i].stays,
+            route.dwell,
+            bounds.len(),
+            &key,
+        ));
+    }
+}

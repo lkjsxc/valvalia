@@ -1,0 +1,73 @@
+pub const LIMIT: i64 = 1000000;
+pub const GRID: i64 = 500;
+pub const MAX_POINTS: usize = 512;
+pub const MAX_RECTS: usize = 256;
+pub const MAX_ZONES: usize = 64;
+pub const MAX_BINS: usize = 16;
+pub const MAX_BATCHES: usize = 128;
+pub const MAX_FIXES: usize = 16;
+
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub t: i64,
+    pub x: i64,
+    pub y: i64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Rect {
+    pub hole: bool,
+    pub left: i64,
+    pub bottom: i64,
+    pub right: i64,
+    pub top: i64,
+}
+
+pub struct Zone {
+    pub name: String,
+    pub rects: Vec<Rect>,
+}
+
+pub struct Route {
+    pub mode: String,
+    pub gap: i64,
+    pub dwell: i64,
+    pub bins: Vec<i64>,
+    pub zones: Vec<Zone>,
+    pub points: Vec<Point>,
+    pub cuts: Vec<usize>,
+    pub fixes: Vec<Option<Point>>,
+}
+
+pub struct Problem {
+    pub at: usize,
+    pub code: String,
+}
+
+pub fn error(at: usize, code: &str) -> Problem {
+    Problem {
+        at,
+        code: String::from(code),
+    }
+}
+
+pub fn records(route: &Route) -> String {
+    let mut out = format!("route {} {}", route.gap, route.dwell);
+    for &b in &route.bins {
+        out.push_str(&format!(" b {b}"));
+    }
+    for zone in &route.zones {
+        out.push_str(&format!(" z {}", zone.name));
+        for r in &zone.rects {
+            let op = if r.hole { "-" } else { "+" };
+            out.push_str(&format!(
+                " {} {} {} {} {}",
+                op, r.left, r.bottom, r.right, r.top
+            ));
+        }
+    }
+    for p in &route.points {
+        out.push_str(&format!(" p {} {} {}", p.t, p.x, p.y));
+    }
+    out
+}

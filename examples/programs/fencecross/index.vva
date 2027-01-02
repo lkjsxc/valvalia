@@ -1,0 +1,175 @@
+// A packed binary tree over all rectangle bounds. Children partition
+// handles, never coordinates. A rectangle spanning the split occurs once.
+use crate::clip::Segment;
+use crate::model::{Rect, Route};
+
+const LEAF_SIZE: usize = 4;
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+}
+
+impl Bounds {
+    fn rectangle(rect: &Rect) -> Bounds {
+        Bounds {
+            x0: rect.left,
+            y0: rect.bottom,
+            x1: rect.right,
+            y1: rect.top,
+        }
+    }
+
+    fn path(seg: &Segment) -> Bounds {
+        Bounds {
+            x0: seg.a.x.min(seg.b.x),
+            y0: seg.a.y.min(seg.b.y),
+            x1: seg.a.x.max(seg.b.x),
+            y1: seg.a.y.max(seg.b.y),
+        }
+    }
+
+    fn extend(&mut self, other: Bounds) {
+        self.x0 = self.x0.min(other.x0);
+        self.x1 = self.x1.max(other.x1);
+        self.y0 = self.y0.min(other.y0);
+        self.y1 = self.y1.max(other.y1);
+    }
+
+    // A strict separation is necessary here. A route lying along
+    // a courtyard side really can remove positive time.
+    fn intersects(&self, other: Bounds) -> bool {
+        self.x0 <= other.x1 && self.x1 >= other.x0 && self.y0 <= other.y1 && self.y1 >= other.y0
+    }
+
+    fn center_key(&self, horizontal: bool) -> i64 {
+        if horizontal {
+            self.x0 + self.x1
+        } else {
+            self.y0 + self.y1
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Item {
+    bounds: Bounds,
+    zone: usize,
+    rect: usize,
+}
+
+struct Node {
+    bounds: Bounds,
+    start: usize,
+    end: usize,
+    // Nodes are in preorder. Jump over this subtree on a miss.
+    after: usize,
+}
+
+pub struct Index {
+    nodes: Vec<Node>,
+    items: Vec<Item>,
+}
+
+fn partition(nodes: &mut Vec<Node>, items: &mut [Item], start: usize) {
+    let mut bounds = items[0].bounds;
+    for item in items.iter() {
+        bounds.extend(item.bounds);
+    }
+    let id = nodes.len();
+    nodes.push(Node {
+        bounds,
+        start,
+        end: start + items.len(),
+        after: 0,
+    });
+    if items.len() > LEAF_SIZE {
+        let horizontal = bounds.x1 - bounds.x0 >= bounds.y1 - bounds.y0;
+        items.sort_by_key(|item| item.bounds.center_key(horizontal));
+        let half = items.len() / 2;
+        let (left, right) = items.split_at_mut(half);
+        partition(nodes, left, start);
+        partition(nodes, right, start + half);
+    }
+    let after = nodes.len();
+    nodes[id].after = after;
+}
+
+pub fn build(route: &Route, enabled: bool) -> Index {
+    let mut items = Vec::new();
+    let mut nodes = Vec::new();
+    if enabled {
+        for i in 0..route.zones.len() {
+            let zone = &route.zones[i];
+            for j in 0..zone.rects.len() {
+                let bounds = Bounds::rectangle(&zone.rects[j]);
+                items.push(Item {
+                    zone: i,
+                    rect: j,
+                    bounds,
+                });
+            }
+        }
+        partition(&mut nodes, &mut items[..], 0);
+    }
+    Index { items, nodes }
+}
+
+pub struct Selection {
+    active: bool,
+    lists: Vec<Vec<usize>>,
+}
+
+pub fn storage(count: usize) -> Selection {
+    let mut lists: Vec<Vec<usize>> = Vec::new();
+    for _ in 0..count {
+        lists.push(Vec::new());
+    }
+    Selection {
+        active: false,
+        lists,
+    }
+}
+
+impl Selection {
+    pub fn for_zone(&self, i: usize) -> Option<&[usize]> {
+        if self.active {
+            Some(&self.lists[i][..])
+        } else {
+            None
+        }
+    }
+}
+
+impl Index {
+    pub fn select(&self, segment: &Segment, result: &mut Selection) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        result.active = true;
+        for list in &mut result.lists {
+            list.clear();
+        }
+        let query = Bounds::path(segment);
+        let mut i = 0usize;
+        while i < self.nodes.len() {
+            let node = &self.nodes[i];
+            if !node.bounds.intersects(query) {
+                i = node.after;
+            } else {
+                if node.after == i + 1 {
+                    for j in node.start..node.end {
+                        let item = self.items[j];
+                        if item.bounds.intersects(query) {
+                            result.lists[item.zone].push(item.rect);
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+}

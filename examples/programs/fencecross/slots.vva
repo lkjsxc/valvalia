@@ -1,0 +1,168 @@
+use crate::index::Index;
+use crate::live::Delivery;
+use crate::model::{error, Point, Problem, Route};
+use crate::visits::{empty, Run};
+
+#[derive(Clone, Copy)]
+pub struct Tag {
+    pub request: usize,
+    pub revision: usize,
+    pub slot: usize,
+    pub first: usize,
+    pub stop: usize,
+    pub done: bool,
+}
+
+fn identify(request: usize, revision: usize, count: usize, slot: usize, done: bool) -> Tag {
+    let mid = (count + 1) / 2;
+    let first = if slot == 0 { 0 } else { mid };
+    let stop = if slot == 0 { mid } else { count };
+    Tag {
+        request,
+        revision,
+        slot,
+        first,
+        stop,
+        done,
+    }
+}
+
+struct Batch {
+    tag: Tag,
+    points: Vec<Point>,
+    carry: Run,
+}
+
+pub struct Reply {
+    pub tag: Tag,
+    pub change: Run,
+}
+
+// Slots own disjoint slices of the zone order. The event log stays with
+// the owner. Only a point and an optional carry per zone cross the call.
+fn prepare(tag: Tag, state: &Run, points: &[Point]) -> Batch {
+    let mut carry = empty(tag.stop - tag.first);
+    carry.last = state.last;
+    for i in tag.first..tag.stop {
+        carry.tracks[i - tag.first].open = state.tracks[i].open;
+    }
+    Batch {
+        tag,
+        points: points.to_vec(),
+        carry,
+    }
+}
+
+fn work(route: &Route, map: &Index, batch: Batch) -> Reply {
+    let tag = batch.tag;
+    let mut change = batch.carry;
+    change.group(route, map, &batch.points, tag.first);
+    if tag.done {
+        change.finish();
+    }
+    Reply { tag, change }
+}
+
+fn dispatch(route: &Route, map: &Index, left: Batch, right: Batch) -> (Reply, Reply) {
+    let (handle, local) = std::task::spawn(
+        move || work(route, map, left),
+        move || work(route, map, right),
+    );
+    let remote = handle.join();
+    (remote, local)
+}
+
+fn commit(state: &mut Run, reply: &Reply) {
+    let delta = &reply.change;
+    if reply.tag.slot == 0 {
+        for &gap in &delta.gaps {
+            state.gaps.push(gap);
+        }
+        state.last = delta.last;
+    }
+    for j in 0..delta.tracks.len() {
+        let next = &delta.tracks[j];
+        let target = &mut state.tracks[reply.tag.first + j];
+        target.open = next.open;
+        for &event in &next.events {
+            target.events.push(event);
+        }
+        for &stay in &next.stays {
+            target.stays.push(stay);
+        }
+    }
+}
+
+pub struct Owner {
+    request: usize,
+    previous: Option<Reply>,
+}
+
+pub fn owner() -> Owner {
+    Owner {
+        request: 0,
+        previous: None,
+    }
+}
+
+impl Delivery for Owner {
+    fn step(
+        &mut self,
+        route: &Route,
+        map: &Index,
+        run: &mut Run,
+        points: &[Point],
+        revision: usize,
+        done: bool,
+    ) -> Result<(), Problem> {
+        let audit = route.mode == "audit";
+        if audit {
+            self.request += 1;
+            let left = identify(self.request, revision, run.tracks.len(), 0, done);
+            let right = identify(self.request, revision, run.tracks.len(), 1, done);
+            if !crate::audit::previous(route, run, points, left, &self.previous) {
+                return Err(error(1, "stale"));
+            }
+            let (mut a, mut b) = dispatch(
+                route,
+                map,
+                prepare(left, run, points),
+                prepare(right, run, points),
+            );
+            if !crate::audit::reject(route, run, points, left, right, &mut a, &mut b) {
+                return Err(error(1, "audit"));
+            }
+            self.previous = Some(a);
+        }
+        self.request += 1;
+        let left = identify(self.request, revision, run.tracks.len(), 0, done);
+        let right = identify(self.request, revision, run.tracks.len(), 1, done);
+        if audit && !crate::audit::previous(route, run, points, left, &self.previous) {
+            return Err(error(1, "duplicate"));
+        }
+        let (a, b) = dispatch(
+            route,
+            map,
+            prepare(left, run, points),
+            prepare(right, run, points),
+        );
+        if !crate::verify::both(route, run, points, left, right, &a, &b) {
+            return Err(error(1, "reply"));
+        }
+        if audit {
+            if !crate::coverage::matches_map(route, run, points, &b)
+                || !crate::coverage::matches_map(route, run, points, &a)
+            {
+                return Err(error(1, "coverage"));
+            }
+        }
+        commit(run, &a);
+        commit(run, &b);
+        if audit && !done {
+            self.previous = Some(a);
+        } else {
+            self.previous = None;
+        }
+        Ok(())
+    }
+}

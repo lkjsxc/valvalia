@@ -1,0 +1,255 @@
+// Owner checks for worker deltas. The envelope binds the slot, revision
+// and terminal flag before any slot-relative index is used.
+use crate::events::{Event, ENTRY, EXIT, THRESHOLD};
+use crate::model::{Point, Route, LIMIT};
+use crate::slots::{Reply, Tag};
+use crate::time::{gcd, tick, At, Time};
+use crate::visits::{Gap, Open, Reason, Run, Stay, Track};
+
+pub fn identity(tag: Tag, actual: Tag) -> bool {
+    actual.request == tag.request
+        && actual.revision == tag.revision
+        && actual.slot == tag.slot
+        && actual.first == tag.first
+        && actual.stop == tag.stop
+        && actual.done == tag.done
+}
+
+fn same_point(expected: Option<Point>, observed: Option<Point>) -> bool {
+    if let Some(a) = expected {
+        let Some(b) = observed else {
+            return false;
+        };
+        a.t == b.t && a.x == b.x && a.y == b.y
+    } else {
+        observed.is_none()
+    }
+}
+
+fn route_links(last: Option<Point>, points: &[Point], gap: i64, change: &Run) -> bool {
+    let mut cursor = last;
+    let mut n = 0usize;
+    for &p in points {
+        if let Some(q) = cursor {
+            if p.t - q.t > gap {
+                if n == change.gaps.len() {
+                    return false;
+                }
+                let item = change.gaps[n];
+                if item.from != q.t || item.to != p.t {
+                    return false;
+                }
+                n += 1;
+            }
+        }
+        cursor = Some(p);
+    }
+    n == change.gaps.len() && same_point(cursor, change.last)
+}
+
+// Verify bounds before multiplying any proposed time. Only absolute
+// times occur in replies. Durations and totals are derived at the owner.
+fn canonical(t: Time) -> bool {
+    if t.d <= 0 || t.d > 1000 || t.n < 0 || t.n > LIMIT * t.d {
+        return false;
+    }
+    gcd(t.n, t.d) == 1
+}
+
+fn equal(a: Time, b: Time) -> bool {
+    a.n == b.n && a.d == b.d
+}
+
+fn event(events: &[Event], i: &mut usize, when: Time, kind: usize) -> bool {
+    if *i == events.len() {
+        return false;
+    }
+    let item = events[*i];
+    if item.kind != kind || !equal(when, item.at) {
+        return false;
+    }
+    *i += 1;
+    true
+}
+
+fn reason(stay: Stay, boundary: i64, done: bool, gap: bool) -> bool {
+    match stay.reason {
+        Reason::Gap => gap,
+        Reason::Left => !gap && !stay.end.at(boundary),
+        Reason::Finish => done && stay.end.at(boundary),
+    }
+}
+
+struct Cursor {
+    next_event: usize,
+    next_gap: usize,
+    pending: Option<Open>,
+    previous_end: Option<Time>,
+    earliest: Time,
+}
+
+impl Cursor {
+    // A carried visit starts before this batch. It may already have a
+    // threshold event in the accepted prefix. Consume each event once.
+    fn begin(&mut self, t: Time, end: Time, events: &[Event], dwell: i64) -> bool {
+        if !canonical(t) || !canonical(end) || !t.before(end) {
+            return false;
+        }
+        if end.before(self.earliest) {
+            return false;
+        }
+        if let Some(prev) = self.previous_end {
+            if !prev.before(t) {
+                return false;
+            }
+        }
+        let mut fired = false;
+        if let Some(earlier) = self.pending {
+            if !equal(earlier.start, t) {
+                return false;
+            }
+            self.pending = None;
+            fired = earlier.fired;
+        } else {
+            if t.before(self.earliest) {
+                return false;
+            }
+            if !event(events, &mut self.next_event, t, ENTRY) {
+                return false;
+            }
+        }
+        let threshold = t.later(dwell);
+        if !fired && !end.before(threshold) {
+            if !event(events, &mut self.next_event, threshold, THRESHOLD) {
+                return false;
+            }
+        }
+        self.previous_end = Some(end);
+        true
+    }
+
+    fn skip_missing(&mut self, gaps: &[Gap], start: Time) {
+        while self.next_gap < gaps.len() {
+            if start.before(tick(gaps[self.next_gap].to)) {
+                break;
+            }
+            self.next_gap += 1;
+        }
+    }
+
+    fn closed(&mut self, track: &Track, gaps: &[Gap], last: i64, done: bool, dwell: i64) -> bool {
+        for &stay in &track.stays {
+            if !self.begin(stay.start, stay.end, &track.events, dwell) {
+                return false;
+            }
+            if tick(last).before(stay.end) {
+                return false;
+            }
+            self.skip_missing(gaps, stay.start);
+            let mut gap = false;
+            if self.next_gap < gaps.len() {
+                let from = gaps[self.next_gap].from;
+                if tick(from).before(stay.end) {
+                    return false;
+                }
+                gap = stay.end.at(from);
+            }
+            if !reason(stay, last, done, gap) {
+                return false;
+            }
+            if !event(&track.events, &mut self.next_event, stay.end, EXIT) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn open(&mut self, track: &Track, gaps: &[Gap], last: i64, done: bool, dwell: i64) -> bool {
+        if let Some(open) = track.open {
+            if done {
+                return false;
+            }
+            let end = tick(last);
+            if !self.begin(open.start, end, &track.events, dwell) {
+                return false;
+            }
+            self.skip_missing(gaps, open.start);
+            if self.next_gap != gaps.len() {
+                return false;
+            }
+            let reached = !end.before(open.start.later(dwell));
+            if open.fired != reached {
+                return false;
+            }
+        }
+        self.pending.is_none() && self.next_event == track.events.len()
+    }
+}
+
+fn valid_track(
+    pending: Option<Open>,
+    first: Option<Point>,
+    delta: &Run,
+    index: usize,
+    done: bool,
+    dwell: i64,
+) -> bool {
+    let track = &delta.tracks[index];
+    let Some(last) = delta.last else {
+        return track.stays.is_empty() && track.events.is_empty() && track.open.is_none();
+    };
+    let Some(head) = first else {
+        return false;
+    };
+    let mut cursor = Cursor {
+        earliest: tick(head.t),
+        pending,
+        next_event: 0,
+        next_gap: 0,
+        previous_end: None,
+    };
+    cursor.closed(track, &delta.gaps, last.t, done, dwell)
+        && cursor.open(track, &delta.gaps, last.t, done, dwell)
+}
+
+pub fn valid(route: &Route, state: &Run, points: &[Point], tag: Tag, reply: &Reply) -> bool {
+    if !identity(tag, reply.tag) {
+        return false;
+    }
+    let change = &reply.change;
+    if change.tracks.len() != tag.stop - tag.first {
+        return false;
+    }
+    if !route_links(state.last, points, route.gap, change) {
+        return false;
+    }
+    let mut first = state.last;
+    if first.is_none() && !points.is_empty() {
+        first = Some(points[0]);
+    }
+    for i in 0..change.tracks.len() {
+        let old = state.tracks[tag.first + i].open;
+        if !valid_track(old, first, change, i, tag.done, route.dwell) {
+            return false;
+        }
+    }
+    true
+}
+
+// Check each result against its expected slot. Receipt order has no
+// bearing on which part of the accepted state is read.
+pub fn both(
+    route: &Route,
+    state: &Run,
+    points: &[Point],
+    left: Tag,
+    right: Tag,
+    a: &Reply,
+    b: &Reply,
+) -> bool {
+    if route.mode == "pair" {
+        valid(route, state, points, left, a) && valid(route, state, points, right, b)
+    } else {
+        valid(route, state, points, right, b) && valid(route, state, points, left, a)
+    }
+}

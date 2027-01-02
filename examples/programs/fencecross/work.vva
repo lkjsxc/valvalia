@@ -1,0 +1,49 @@
+// Real work in the geometry kernel. Comparisons count the three exact
+// fraction comparisons for each moving, tested axis. Open is the number
+// of unfinished zone visits accumulated over known sample boundaries.
+#[derive(Clone, Copy)]
+pub struct Work {
+    pub candidates: usize,
+    pub clips: usize,
+    pub comparisons: usize,
+    pub open: usize,
+}
+
+pub fn zero() -> Work {
+    Work {
+        candidates: 0,
+        clips: 0,
+        comparisons: 0,
+        open: 0,
+    }
+}
+
+pub fn measure(input: &mut Stdin, out: &mut Stdout, clock: &mut Clock) {
+    let data = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&data).unwrap();
+    for line in text.lines() {
+        match crate::parse::parse(line) {
+            Err(e) => out.write(format!("error {} {}\n", e.at, e.code).as_bytes()),
+            Ok(route) => {
+                let mut work = zero();
+                let start = clock.nanoseconds().unwrap();
+                let answer = crate::report::complete(&route, &mut work);
+                let elapsed = clock.nanoseconds().unwrap() - start;
+                match answer {
+                    Ok(s) => {
+                        out.write(
+                            format!(
+                                "{} {} {} {} {} ",
+                                elapsed, work.candidates, work.clips, work.comparisons, work.open
+                            )
+                            .as_bytes(),
+                        );
+                        out.write(s.as_bytes());
+                        out.write(b"\n");
+                    }
+                    Err(e) => out.write(format!("error {} {}\n", e.at, e.code).as_bytes()),
+                }
+            }
+        }
+    }
+}

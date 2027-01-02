@@ -1,0 +1,80 @@
+// Endpoint denominators are at most 1,000. Subtraction can raise that
+// to 1,000,000 for durations. Comparisons use at most 10^18.
+#[derive(Clone, Copy)]
+pub struct Time {
+    pub n: i64,
+    pub d: i64,
+}
+
+pub fn gcd(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        let next = a % b;
+        a = b;
+        b = next;
+    }
+    a
+}
+
+pub fn fraction(mut n: i64, mut d: i64) -> Time {
+    if d < 0 {
+        n = -n;
+        d = -d;
+    }
+    let factor = gcd(n.abs(), d);
+    Time {
+        n: n / factor,
+        d: d / factor,
+    }
+}
+
+pub fn tick(t: i64) -> Time {
+    Time { n: t, d: 1 }
+}
+
+impl Time {
+    pub fn before(self, other: Time) -> bool {
+        self.n * other.d < other.n * self.d
+    }
+
+    pub fn text(self) -> String {
+        format!("{}/{}", self.n, self.d)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: Time,
+    pub end: Time,
+}
+
+// The source trait accepts a positional argument on this compiler.
+// Use the same operation at direct and generic call sites.
+pub trait At<T> {
+    fn at(&self, value: T) -> bool;
+}
+
+impl At<i64> for Time {
+    fn at(&self, t: i64) -> bool {
+        self.n == t * self.d
+    }
+}
+
+pub fn coincides<T: At<U>, U>(time: &T, value: U) -> bool {
+    time.at(value)
+}
+
+impl Time {
+    // Both operands are absolute event times.
+    pub fn since(self, start: Time) -> Time {
+        fraction(self.n * start.d - start.n * self.d, self.d * start.d)
+    }
+}
+
+impl Time {
+    pub fn later(self, ticks: i64) -> Time {
+        Time {
+            n: self.n + ticks * self.d,
+            d: self.d,
+        }
+    }
+}
