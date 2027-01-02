@@ -68,13 +68,25 @@ impl<'a, T: Ord> Drop for PeekMut<'a, T> {
     }
 }
 
+// Both positions are live. The last value supplies the spare owner
+// for exchange unless the child is itself the last slot.
+fn swap_child<T>(values: &mut Vec<T>, parent: usize, child: usize) {
+    let spare = values.pop().unwrap();
+    let last = if child == values.len() {
+        std::mem::replace(&mut values[parent], spare)
+    } else {
+        exchange(values, parent, child, spare)
+    };
+    values.push(last);
+}
+
 fn sift_down<T: Ord>(values: &mut Vec<T>, mut position: usize) {
     let count = values.len();
     while position < count / 2 {
         let mut child = position * 2 + 1;
         if child + 1 < count && values[child] <= values[child + 1] { child += 1; }
         if values[position] >= values[child] { break; }
-        values.swap(position, child);
+        swap_child(values, position, child);
         position = child;
     }
 }
@@ -105,7 +117,7 @@ fn rebuild_tail<T: Ord>(values: &mut Vec<T>, start: usize) {
             while child != 0 {
                 let parent = (child - 1) / 2;
                 if values[child] <= values[parent] { break; }
-                values.swap(child, parent);
+                swap_child(values, parent, child);
                 child = parent;
             }
         }
