@@ -535,11 +535,11 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     }
     /// Removes and yields the entries inside the range that the predicate
     /// selects, as they are asked for. Unvisited entries stay in the map.
-    pub fn extract_if<'a, R: crate::range::RangeBounds<IR>, F: FnMut(&IR, &mut V) -> bool>(&'a mut self, range: R, predicate: F) -> ExtractIf<'a, IR, V, F> {
-        let (mut next, end) = self.range_nodes(&range);
-        // Unlike range, an inverted range is empty rather than an error.
-        if next != 0 && end != 0 && *self.key_at(end) < *self.key_at(next) { next = 0; }
-        ExtractIf { map: self, next, end, predicate }
+    pub fn extract_if<'a, R: crate::range::RangeBounds<IR>, F: FnMut(&IR, &mut V) -> bool>(
+        &'a mut self, range: R, predicate: F,
+    ) -> ExtractIf<'a, IR, V, R, F> {
+        let next = if self.root == 0 { 0usize } else { self.lower_node(range.start_bound(), true) };
+        ExtractIf { map: self, next, predicate, range }
     }
     pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<V> where IR: Borrow<Q> {
         let index = self.find_node(key);
@@ -691,12 +691,27 @@ impl<'a, IR, V> crate::iter::DoubleEndedIterator for Range<'a, IR, V> {
     }
 }
 
-pub struct ExtractIf<'a, IR, V, F> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize, predicate: F }
-impl<'a, IR: PartialOrd, V, F: FnMut(&IR, &mut V) -> bool> crate::iter::Iterator for ExtractIf<'a, IR, V, F> {
+pub struct ExtractIf<'a, IR, V, R, F> {
+    map: &'a mut BTreeMap<IR, V>,
+    next: usize,
+    predicate: F,
+    range: R,
+}
+impl<'a, IR: PartialOrd, V, R: crate::range::RangeBounds<IR>, F: FnMut(&IR, &mut V) -> bool> crate::iter::Iterator for ExtractIf<'a, IR, V, R, F> {
     type Item = (IR, V);
     fn next(&mut self) -> Option<(IR, V)> {
-        while self.next != 0 && self.next != self.end {
+        while self.next != 0 {
             let index = self.next;
+            // The predicate can change the end even when it skips an entry.
+            let inside = match self.range.end_bound() {
+                crate::range::Bound::Included(limit) => *self.map.key_at(index) <= *limit,
+                crate::range::Bound::Excluded(limit) => *self.map.key_at(index) < *limit,
+                crate::range::Bound::Unbounded => true,
+            };
+            if !inside {
+                self.next = 0;
+                return Option::None;
+            }
             self.next = self.map.successor(index);
             let selected = match &mut self.map.nodes[index].entry {
                 Option::Some(entry) => (self.predicate)(&entry.key, &mut entry.value),
@@ -1161,7 +1176,7 @@ impl<'a, IR, V> crate::iter::ExactSizeIterator for ValuesMut<'a, IR, V> { fn len
 impl<'a, IR, V> crate::iter::FusedIterator for ValuesMut<'a, IR, V> {}
 
 impl<'a, IR, V> crate::iter::FusedIterator for Range<'a, IR, V> {}
-impl<'a, IR: PartialOrd, V, F: FnMut(&IR, &mut V) -> bool> crate::iter::FusedIterator for ExtractIf<'a, IR, V, F> {}
+impl<'a, IR: PartialOrd, V, R: crate::range::RangeBounds<IR>, F: FnMut(&IR, &mut V) -> bool> crate::iter::FusedIterator for ExtractIf<'a, IR, V, R, F> {}
 impl<'a, IR, V> crate::iter::FusedIterator for Iter<'a, IR, V> {}
 impl<'a, IR, V> crate::iter::FusedIterator for Keys<'a, IR, V> {}
 impl<'a, IR, V> crate::iter::FusedIterator for Values<'a, IR, V> {}

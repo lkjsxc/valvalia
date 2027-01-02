@@ -1,8 +1,7 @@
 // expect: value 42
-// Rust also carries the range type. The library witness quantifies over that range.
 use std::collections::btree_map::ExtractIf;
 fn demand<I: Iterator>(_iter: I) {}
-fn example<'a, K: PartialOrd, F: FnMut(&K, &mut usize) -> bool>(it: ExtractIf<'a, K, usize, F>) {
+fn example<'a, K: PartialOrd, R: std::ops::RangeBounds<K>, F: FnMut(&K, &mut usize) -> bool>(it: ExtractIf<'a, K, usize, R, F>) {
     demand(it);
 }
 pub fn probe() -> usize { 42 }

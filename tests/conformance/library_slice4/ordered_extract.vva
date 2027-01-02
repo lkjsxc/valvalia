@@ -1,0 +1,63 @@
+// expect: value 42
+// witness: {}
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::ops::{Bound, RangeBounds};
+use std::rc::Rc;
+
+struct Window {
+    low: i32,
+    high: i32,
+    closed: Rc<Cell<bool>>,
+    reads: Rc<Cell<usize>>,
+}
+impl RangeBounds<i32> for Window {
+    fn start_bound(&self) -> Bound<&i32> {
+        self.reads.set(self.reads.get() * 10 + 1);
+        Bound::Included(&self.low)
+    }
+    fn end_bound(&self) -> Bound<&i32> {
+        self.reads.set(self.reads.get() * 10 + 2);
+        if self.closed.get() { Bound::Excluded(&self.high) } else { Bound::Included(&self.high) }
+    }
+}
+
+pub fn probe() -> usize {
+    let mut map: BTreeMap<i32, i32> = BTreeMap::new();
+    let closed = Rc::new(Cell::new(false));
+    let reads = Rc::new(Cell::new(0usize));
+    let empty = Window { low: 1, high: 2, closed: closed.clone(), reads: reads.clone() };
+    assert_eq!(map.extract_if(empty, |_, _| true).next(), None);
+    assert_eq!(reads.get(), 0);
+    for key in 0i32..4 { map.insert(key, key); }
+
+    // A skipped entry may change the end before the same poll reaches the next key.
+    let window = Window { low: 1, high: 2, closed: closed.clone(), reads: reads.clone() };
+    let mut iter = map.extract_if(window, |key, value| {
+        closed.set(true);
+        *value += 10;
+        *key == 2
+    });
+    assert_eq!(reads.get(), 1);
+    assert_eq!(iter.next(), None);
+    assert_eq!(reads.get(), 122);
+    closed.set(false);
+    assert_eq!(iter.next(), None);
+    assert_eq!(reads.get(), 122);
+    assert_eq!(iter.size_hint(), (0, Some(4)));
+    drop(iter);
+    assert_eq!(map.into_values().collect::<Vec<i32>>(), vec![0i32, 11, 2, 3]);
+
+    // The predicate can observe the range owner until the iterator is dropped.
+    let stop = Rc::new(2i32);
+    let mut keys = BTreeMap::new();
+    keys.insert(Rc::new(1i32), 1i32);
+    let mut taken = keys.extract_if(..=stop.clone(), |_, _| Rc::strong_count(&stop) == 1);
+    assert_eq!(Rc::strong_count(&stop), 2);
+    assert!(taken.next().is_none());
+    assert_eq!(Rc::strong_count(&stop), 2);
+    drop(taken);
+    assert_eq!(Rc::strong_count(&stop), 1);
+    assert_eq!(keys.len(), 1);
+    42
+}

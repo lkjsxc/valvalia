@@ -252,10 +252,6 @@ def rust_types(module, params, trait, target):
         if not target.endswith(', S>'):
             raise ValueError(target)
         target = target[:-4] + '>'
-    if module == 'ordered_map' and name == 'ExtractIf':
-        # Rust retains the range. valvalia resolves it to node indices.
-        params = params[:-1] + ', R: RangeBounds<IR>>'
-        target = target.replace(', F>', ', R, F>')
     yield params, trait, target
 
 
