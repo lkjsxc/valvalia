@@ -36,6 +36,21 @@ def expected_promises:
         (if .before=="absent" then .after else .before end) as $value |
         if .kind=="ceiling" then $value=="undeclared" else ($value|startswith("clauses=0 ")) end);
 
+# Count concrete helpers on the unaffected side of the repair. A different
+# library method cannot stand in for one of these just by preserving the total.
+def library_helpers:
+    def instances($prefix): map(select(startswith($prefix))) | length;
+    .impact.unaffected.instances |
+    instances("ir:std::fmt::Formatter<'_>::pad_with_precision<") == 1 and
+    instances("ir:std::hash_map::HashMap<K, V, S>::is_empty<") == (if $root=="main" then 1 else 2 end) and
+    (if $root=="revision" then
+        instances("ir:std::ordered_map::BTreeMap<IR, V>::ensure_sentinel<") == 10 and
+        instances("ir:std::ordered_map::BTreeMap<IR, V>::key_at<") == 10 and
+        instances("ir:std::ordered_map::BTreeMap<IR, V>::position<") == 10 and
+        (map(select(startswith("ir:<Vec<T> as std::sequence::VecAccess<T>>::is_empty<") and
+                    contains(";T=std::ordered_map::Node<"))) | length) == 10
+    else true end);
+
 def repair:
     .counts as $n | $n.by_kind as $k |
     [.changes[] | select(.kind=="instance") | .identity] as $local |
@@ -45,14 +60,15 @@ def repair:
     (.impact | [.affected.count,.unaffected.count,.unknown.count]) as $partition |
     (.operation_sites | [(map(.added|length)|add), (map(.removed|length)|add)]) as $sites |
     ((.impact.affected.instances - $local)|sort) as $callers |
+    library_helpers and
     (if $root=="main" then
-        $definitions == [166,6,3,2] and $contracts == [8,5,5,5,10] and $types == [9,9,0] and
-        $partition == [11,164,0] and $sites == [18,6] and
+        $definitions == [168,6,3,2] and $contracts == [8,5,5,5,10] and $types == [9,9,0] and
+        $partition == [11,166,0] and $sites == [18,6] and
         $callers == ["ir:cut","ir:main"] and
         (.impact.unaffected.instances | index("ir:history_write::settle") != null)
     else
-        $definitions == [807,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
-        $partition == [29,800,0] and $sites == [57,21] and
+        $definitions == [850,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
+        $partition == [29,843,0] and $sites == [57,21] and
         any(.operation_sites[]; .identity=="ir:verify_records" and
             .removed==[] and .added==["reply(_, _)"]) and
         $callers == ["ir:birth::put","ir:cut_birth_v1","ir:join","ir:join_guarded_v1",

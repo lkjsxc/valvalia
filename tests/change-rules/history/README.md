@@ -42,8 +42,8 @@ limited to one row must fail before any rule consumes it.
 
 | Root | Parent → candidate | Local equal | Modified / added / removed | Affected | Unaffected | Unknown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| main | 174 → 175 | 166 | 6 / 3 / 2 | 11 | 164 | 0 |
-| revision | 824 → 829 | 807 | 15 / 7 / 2 | 29 | 800 | 0 |
+| main | 176 → 177 | 168 | 6 / 3 / 2 | 11 | 166 | 0 |
+| revision | 867 → 872 | 850 | 15 / 7 / 2 | 29 | 843 | 0 |
 
 The compiler instantiates concrete methods with authored contracts even
 when the program never calls them. Both roots include `Duration::from_mins`,
@@ -51,6 +51,12 @@ when the program never calls them. Both roots include `Duration::from_mins`,
 are identical and unaffected across the repair. The revision root also
 uses the same two ordered map comparisons for `Vec<u8>` and `String` on
 both sides.
+
+Both roots also share `Formatter::pad_with_precision` across the repair.
+`HashMap::is_empty` has one instance in `main` and two in `revision`.
+For each of ten ordered map types, `revision` uses `ensure_sentinel`,
+`key_at`, `position` and the node vector’s `is_empty`. All these instances
+are locally equal and unaffected.
 
 Two locally equal bodies in `main` and seven in `revision` still reach
 changes, including `verify_birth_v1` through `verify_records`. The latter
