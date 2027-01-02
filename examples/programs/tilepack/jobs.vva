@@ -1,0 +1,88 @@
+use crate::batch::{self, Owner};
+use crate::canon::Tile;
+use crate::delivery::{self, Trial};
+use crate::grid::Movie;
+use crate::input::{fail, Fault, Fields};
+use crate::rows::Reply;
+use crate::{catalog, dispatch, patch, plan, player, wire};
+
+fn options(fields: &mut Fields, movie: &Movie, scoped: bool) -> Result<Trial, Fault> {
+    let reverse = fields.bound(0, 1)? != 0;
+    let at = fields.pos;
+    let fault = fields.word()?.to_string();
+    if !delivery::valid(&fault) {
+        return Err(fail("fault", at));
+    }
+    let when = fields.bound(0, movie.shape.frames - 1)?;
+    Ok(Trial { scoped, reverse, fault, when })
+}
+
+// Retain an actual reply from the previous revision of this document.
+// Both attempts have the same screen number and partition. The old head
+// never enters the accepted state. The serial and scoped paths share this.
+fn revise(movie: &mut Movie, state: &mut Owner, fields: &mut Fields,
+          trial: &Trial) -> Result<Option<Reply>, Fault> {
+    if trial.fault != "old" {
+        return Ok(None);
+    }
+    let s = movie.shape;
+    let rect = patch::read(fields, s)?;
+    if rect.frame != trial.when || trial.when != 0 {
+        return Err(fail("fixture", trial.when));
+    }
+    let (a, _) = dispatch::issue(state, s, &movie.grids[0], trial.scoped);
+    let replacement = patch::apply(movie, &rect);
+    movie.grids[0] = replacement;
+    state.revision += 1;
+    Ok(Some(a))
+}
+
+fn verify(movie: &Movie, text: &str) -> Result<String, Fault> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut fields = Fields { words, pos: 0 };
+    let data = wire::read(&mut fields)?;
+    let mut slots = player::empty(data.shape);
+    for frame in 0..data.shape.frames {
+        player::upload(&mut slots, &data.steps[frame], frame);
+        let pixels = player::render(&data, &slots, frame);
+        if pixels != movie.grids[frame] {
+            return Err(fail("replay", frame));
+        }
+    }
+    Ok(player::play(&data))
+}
+
+fn finish(movie: &Movie, tiles: &[Tile], state: &Owner, notices: &str,
+          log: &str) -> Result<String, Fault> {
+    // The dictionary sees both proposals for every frame. No worker owns
+    // slot allocation or file IDs.
+    let book = catalog::build(movie.shape, tiles)?;
+    let best = plan::optimal(&book);
+    let text = wire::write(&book, &best);
+    let playback = verify(movie, &text)?;
+    Ok(format!("jobs {} {}{} {} {} {}",
+        state.request, state.revision, notices, log, text, playback))
+}
+
+pub fn run(mut movie: Movie, fields: &mut Fields, scoped: bool) -> Result<String, Fault> {
+    let s = movie.shape;
+    let cut = fields.bound(0, s.rows)?;
+    let trial = options(fields, &movie, scoped)?;
+    let mut state = batch::owner(cut);
+    let mut stale = revise(&mut movie, &mut state, fields, &trial)?;
+    fields.finish()?;
+    let mut notices = String::new();
+    let mut log = String::from("batch");
+    let mut tiles = Vec::new();
+    for t in 0..s.frames {
+        let screen = &movie.grids[t];
+        if t == trial.when && trial.fault != "ok" {
+            let prior = stale.take();
+            notices = delivery::attempt(&mut state, s, screen, &trial, prior, &mut log)?;
+        }
+        let (a, b) = dispatch::issue(&mut state, s, screen, trial.scoped);
+        dispatch::deliver(&mut state, s, screen, a, b, trial.reverse, &mut log)?;
+        state.collect(&mut tiles);
+    }
+    finish(&movie, &tiles, &state, &notices, &log)
+}

@@ -1,0 +1,104 @@
+use crate::bits::{hex, pack};
+use crate::grid::{Movie, digits};
+
+#[derive(Clone)]
+pub struct Tile {
+    pub bytes: Vec<u8>,
+    pub flip: usize,
+}
+
+fn coordinate(side: usize, i: usize, reverse: bool) -> usize {
+    if reverse {
+        return side - 1 - i;
+    }
+    i
+}
+
+// Reflection is its own inverse. Both axes commute.
+pub fn reflect(pixels: &[u8], side: usize, flip: usize) -> Vec<u8> {
+    let mut result = Vec::new();
+    for y in 0..side {
+        let row = coordinate(side, y, flip & 2 != 0);
+        for x in 0..side {
+            let col = coordinate(side, x, flip & 1 != 0);
+            result.push(pixels[row * side + col]);
+        }
+    }
+    result
+}
+
+pub fn decode(bytes: &[u8], side: usize, flip: usize) -> Vec<u8> {
+    let mut data = Vec::new();
+    for y in 0..side {
+        for x in 0..side {
+            let low = (bytes[y] >> (7 - x)) & 1;
+            let high = (bytes[side + y] >> (7 - x)) & 1;
+            data.push(low + 2 * high);
+        }
+    }
+    reflect(&data, side, flip)
+}
+
+// Compare reflected bytes in place. Often the first byte decides, and
+// neither a transformed pixel vector nor a second pair of planes is needed.
+fn reflected_byte(word: &[u8], side: usize, i: usize, flip: usize) -> u8 {
+    let mut j = i;
+    if flip >= 2 {
+        j = i ^ (side - 1);
+    }
+    if flip & 1 == 0 {
+        return word[j];
+    }
+    word[j].reverse_bits() << (8 - side)
+}
+
+fn earlier(word: &[u8], side: usize, trial: usize, best: usize) -> bool {
+    for i in 0..word.len() {
+        let a = reflected_byte(word, side, i, trial);
+        let b = reflected_byte(word, side, i, best);
+        if a != b {
+            return a < b;
+        }
+    }
+    false
+}
+
+pub fn choose(pixels: &[u8], side: usize) -> Tile {
+    let mut bytes = pack(side, pixels);
+    let mut flip = 0usize;
+    for candidate in 1..4 {
+        if earlier(&bytes, side, candidate, flip) {
+            flip = candidate;
+        }
+    }
+    if flip != 0 {
+        let mut best = Vec::new();
+        for i in 0..bytes.len() {
+            best.push(reflected_byte(&bytes, side, i, flip));
+        }
+        bytes = best;
+    }
+    Tile { bytes, flip }
+}
+
+pub fn all(movie: &Movie) -> Vec<Tile> {
+    let mut out = Vec::new();
+    let shape = movie.shape;
+    for grid in &movie.grids {
+        for i in 0..shape.cells() {
+            let pixels = shape.tile(grid, i);
+            out.push(choose(&pixels, shape.side));
+        }
+    }
+    out
+}
+
+pub fn show(movie: &Movie) -> String {
+    let mut out = String::from("flips");
+    for tile in all(movie) {
+        let original = decode(&tile.bytes, movie.shape.side, tile.flip);
+        out.push_str(&format!(" {} {} ", hex(&tile.bytes), tile.flip));
+        digits(&mut out, &original);
+    }
+    out
+}

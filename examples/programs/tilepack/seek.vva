@@ -1,0 +1,61 @@
+use crate::bits::hex;
+use crate::grid::{digits, Shape};
+use crate::input::{fail, Fault, Fields};
+use crate::plan::Step;
+use crate::player::{self, Resident};
+use crate::wire;
+
+#[derive(Clone)]
+pub struct Snapshot {
+    pub before: usize,
+    pub slots: Vec<Resident>,
+}
+
+// No pixels are cached. In particular, the target frame's uploads have
+// not yet executed in a snapshot taken right at that frame.
+pub fn save(s: Shape, steps: &[Step], period: usize) -> Vec<Snapshot> {
+    let mut states = Vec::new();
+    let mut slots = player::empty(s);
+    for t in 0..s.frames {
+        if t % period == 0 {
+            states.push(Snapshot { before: t, slots: slots.clone() });
+        }
+        player::upload(&mut slots, &steps[t], t);
+    }
+    states
+}
+
+pub fn advance(snapshot: &Snapshot, steps: &[Step], t: usize) -> Vec<Resident> {
+    let mut slots = snapshot.slots.clone();
+    for frame in snapshot.before..t + 1 {
+        player::upload(&mut slots, &steps[frame], frame);
+    }
+    slots
+}
+
+pub fn explain(fields: &mut Fields) -> Result<String, Fault> {
+    let period = fields.bound(1, 256)?;
+    let at = fields.pos;
+    let start = fields.number()?;
+    let target = fields.number()?;
+    let index = fields.number()?;
+    let file = wire::read(fields)?;
+    if start > target || start % period != 0 {
+        return Err(fail("snapshot", at));
+    }
+    if target >= file.shape.frames {
+        return Err(fail("frame", at + 1));
+    }
+    if index >= file.shape.cells() {
+        return Err(fail("cell", at + 2));
+    }
+    let saved = save(file.shape, &file.steps, period);
+    let slots = advance(&saved[start / period], &file.steps, target);
+    let draw = file.steps[target].draws[index];
+    let occupant = slots[draw.slot];
+    let pixels = player::render(&file, &slots, target);
+    let mut out = format!("from {} at {} slot {} since {} bytes {} flip {} pixels ",
+        start, target, draw.slot, occupant.since, hex(&file.dict[occupant.id]), draw.flip);
+    digits(&mut out, &pixels);
+    Ok(out)
+}

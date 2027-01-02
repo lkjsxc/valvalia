@@ -1,0 +1,124 @@
+use crate::canon::{self, Tile};
+use crate::catalog::{self, Book};
+use crate::delta::{self, Change};
+use crate::future::{self, Uses};
+use crate::grid::Movie;
+use crate::input::{Fault, Fields};
+use crate::patch::{self, Rect};
+use crate::plan::{self, Plan};
+use crate::player;
+use crate::seek::{self, Snapshot};
+use crate::wire::{self, FileData};
+
+pub struct Session {
+    pub movie: Movie,
+    pub tiles: Vec<Tile>,
+    pub book: Book,
+    pub uses: Uses,
+    pub plan: Plan,
+    pub saved: Vec<Snapshot>,
+}
+
+pub fn open(movie: Movie) -> Result<Session, Fault> {
+    let tiles = canon::all(&movie);
+    let book = catalog::build(movie.shape, &tiles)?;
+    let plan = plan::optimal(&book);
+    let uses = future::index(&book);
+    let saved = seek::save(movie.shape, &plan.steps, 2);
+    Ok(Session { movie, tiles, book, plan, uses, saved })
+}
+
+fn refresh(session: &Session, book: &Book, plan: &Plan, first: usize) -> Vec<Snapshot> {
+    let mut kept = Vec::new();
+    for snap in &session.saved {
+        if snap.before <= first {
+            let mut slots = snap.slots.clone();
+            for j in 0..slots.len() {
+                if slots[j].since < book.shape.frames {
+                    let bytes = &session.book.dict[slots[j].id];
+                    slots[j].id = catalog::lookup(&book.dict, bytes).unwrap();
+                }
+            }
+            kept.push(Snapshot { before: snap.before, slots });
+        }
+    }
+    let last = kept.len() - 1;
+    let start = kept[last].before;
+    let mut slots = kept[last].slots.clone();
+    for t in start..book.shape.frames {
+        if t > start && t % 2 == 0 {
+            kept.push(Snapshot { before: t, slots: slots.clone() });
+        }
+        player::upload(&mut slots, &plan.steps[t], t);
+    }
+    kept
+}
+
+pub fn commit(session: &mut Session, rect: &Rect) -> Result<Option<Change>, Fault> {
+    let shape = session.movie.shape;
+    let pixels = patch::apply(&session.movie, rect);
+    let (tiles, _) = patch::update(shape, &session.tiles, rect, &pixels);
+    // A capacity error here leaves the old catalog, plan and snapshots live.
+    let book = catalog::build(shape, &tiles)?;
+    let mut uses = future::revise(&session.book, &session.uses, &book, rect.frame);
+    let stop = plan::stable_prefix(&session.plan, shape.slots, rect.frame);
+    let plan = plan::resume(&session.book, &session.plan, &book, &mut uses, stop);
+    let change = delta::first(&session.book.dict, &session.plan.steps, &book.dict, &plan.steps);
+    let first = match &change {
+        Some(c) => c.frame,
+        None => shape.frames,
+    };
+    let saved = refresh(session, &book, &plan, first);
+    session.movie.grids[rect.frame] = pixels;
+    session.tiles = tiles;
+    session.book = book;
+    session.uses = uses;
+    session.plan = plan;
+    session.saved = saved;
+    Ok(change)
+}
+
+pub fn verify(session: &Session) -> bool {
+    let file = FileData {
+        shape: session.book.shape,
+        dict: session.book.dict.clone(),
+        steps: session.plan.steps.clone(),
+        loads: session.plan.loads,
+    };
+    for t in 0..file.shape.frames {
+        let slots = seek::advance(&session.saved[t / 2], &file.steps, t);
+        let screen = player::render(&file, &slots, t);
+        if screen != session.movie.grids[t] {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn edit(movie: Movie, fields: &mut Fields, history: bool) -> Result<String, Fault> {
+    let rects = patch::edits(fields, movie.shape)?;
+    let mut session = open(movie)?;
+    let mut out = String::from("edit");
+    for rect in &rects {
+        match commit(&mut session, rect) {
+            Ok(change) => {
+                if history {
+                    out.push(' ');
+                    out.push_str(&delta::report(&change));
+                } else {
+                    let t = match change {
+                        Some(c) => c.frame,
+                        None => session.book.shape.frames,
+                    };
+                    out.push_str(&format!(" first {}", t));
+                }
+                out.push_str(&format!(" loads {}", session.plan.loads));
+            }
+            Err(e) => out.push_str(&format!(" reject {} {}", e.code, e.at)),
+        }
+        assert!(verify(&session));
+    }
+    out.push(' ');
+    out.push_str(&wire::write(&session.book, &session.plan));
+    Ok(out)
+}

@@ -1,0 +1,33 @@
+// A valid TP1 stream can spend more than necessary or use another
+// equally good slot order. Compare against a fresh pack of the pixels.
+// This is a separate consumer. Playback never needs a future-use list.
+use crate::grid::Movie;
+use crate::input::{Fault, Fields};
+use crate::wire::{self, FileData};
+use crate::{canon, catalog, delta, plan, player};
+
+fn reconstruct(file: &FileData) -> Movie {
+    let shape = file.shape;
+    let mut state = player::empty(shape);
+    let mut grids = Vec::new();
+    for t in 0..shape.frames {
+        player::upload(&mut state, &file.steps[t], t);
+        grids.push(player::render(file, &state, t));
+    }
+    Movie { shape, grids }
+}
+
+pub fn audit(fields: &mut Fields) -> Result<String, Fault> {
+    let file = wire::read(fields)?;
+    let movie = reconstruct(&file);
+    let tiles = canon::all(&movie);
+    let book = catalog::build(movie.shape, &tiles)?;
+    let best = plan::optimal(&book);
+    let diff = delta::first(&file.dict, &file.steps, &book.dict, &best.steps);
+    // Even a noncanonical source dictionary represents at most one
+    // reflection class per loaded word. Canonicalization cannot raise cost.
+    assert!(file.loads >= best.loads);
+    let excess = file.loads - best.loads;
+    Ok(format!("audit loads {} minimum {} extra {} {}",
+        file.loads, best.loads, excess, delta::report(&diff)))
+}

@@ -1,0 +1,184 @@
+use crate::future::{self, Uses};
+use crate::catalog::{Book, Frame};
+
+#[derive(Clone, Copy)]
+pub struct Upload {
+    pub slot: usize,
+    pub id: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Draw {
+    pub slot: usize,
+    pub flip: usize,
+}
+
+#[derive(Clone)]
+pub struct Step {
+    pub writes: Vec<Upload>,
+    pub draws: Vec<Draw>,
+}
+
+pub struct Plan {
+    pub steps: Vec<Step>,
+    pub loads: usize,
+}
+
+struct Cache {
+    resident: Vec<usize>,
+    location: Vec<usize>,
+    empty: usize,
+    absent: usize,
+}
+
+impl Cache {
+    fn new(count: usize, slots: usize) -> Cache {
+        Cache {
+            resident: vec![count; slots],
+            location: vec![slots; count],
+            empty: count,
+            absent: slots,
+        }
+    }
+
+    fn overwrite(&mut self, slot: usize, id: usize) {
+        let old = self.resident[slot];
+        if old != self.empty {
+            self.location[old] = self.absent;
+        }
+        self.resident[slot] = id;
+        self.location[id] = slot;
+    }
+
+    fn pins(&self, frame: &Frame) -> Vec<bool> {
+        let mut pinned = vec![false; self.absent];
+        for &id in &frame.need {
+            let place = self.location[id];
+            if place != self.absent {
+                pinned[place] = true;
+            }
+        }
+        pinned
+    }
+
+    fn select(&self, pinned: &[bool], uses: &mut Uses, t: usize, ahead: bool, book: &Book) -> usize {
+        for slot in 0..self.absent {
+            if self.resident[slot] == self.empty {
+                return slot;
+            }
+        }
+        let mut choice = self.absent;
+        let mut latest = 0usize;
+        for slot in 0..self.absent {
+            if !pinned[slot] {
+                if !ahead || t + 1 == book.frames.len() {
+                    return slot;
+                }
+                let id = self.resident[slot];
+                let when = if uses.by_id.is_empty() {
+                    future::scan(book, id, t, uses)
+                } else {
+                    uses.next(id, t)
+                };
+                if when > latest {
+                    choice = slot;
+                    latest = when;
+                }
+            }
+        }
+        choice
+    }
+
+    fn draw(&mut self, book: &Book, uses: &mut Uses, t: usize, ahead: bool) -> Step {
+        let frame = &book.frames[t];
+        let mut writes = Vec::new();
+        let mut draws = Vec::new();
+        let mut pinned = self.pins(frame);
+        for &id in &frame.need {
+            if self.location[id] == self.absent {
+                let slot = self.select(&pinned, uses, t, ahead, book);
+                self.overwrite(slot, id);
+                pinned[slot] = true;
+                writes.push(Upload { slot, id });
+            }
+        }
+        for cell in &frame.cells {
+            let slot = self.location[cell.id];
+            draws.push(Draw { slot, flip: cell.flip });
+        }
+        Step { writes, draws }
+    }
+}
+
+pub fn lowest(book: &Book) -> Plan {
+    let mut uses = future::counters();
+    schedule(book, false, &mut uses)
+}
+
+pub fn optimal(book: &Book) -> Plan {
+    let mut uses = future::index(book);
+    schedule(book, true, &mut uses)
+}
+
+pub fn schedule(book: &Book, ahead: bool, uses: &mut Uses) -> Plan {
+    let mut cache = Cache::new(book.dict.len(), book.shape.slots);
+    let mut steps = Vec::new();
+    let mut loads = 0usize;
+    for t in 0..book.frames.len() {
+        let step = cache.draw(book, uses, t, ahead);
+        loads += step.writes.len();
+        steps.push(step);
+    }
+    Plan { steps, loads }
+}
+
+pub fn describe(plan: &Plan) -> String {
+    let mut out = format!("loads {}", plan.loads);
+    for step in &plan.steps {
+        out.push_str(" load");
+        for u in &step.writes {
+            out.push_str(&format!(" {} {}", u.slot, u.id));
+        }
+        out.push_str(" draw");
+        for d in &step.draws {
+            out.push_str(&format!(" {} {}", d.slot, d.flip));
+        }
+    }
+    out
+}
+
+// Before the first overwrite the only choices are ascending IDs and
+// empty slots. Renumbering preserves the order among surviving words.
+pub fn stable_prefix(plan: &Plan, slots: usize, edited: usize) -> usize {
+    let mut used = 0usize;
+    for t in 0..edited {
+        used += plan.steps[t].writes.len();
+        if used > slots {
+            return t;
+        }
+    }
+    edited
+}
+
+pub fn resume(old: &Book, previous: &Plan, book: &Book, uses: &mut Uses, stop: usize) -> Plan {
+    let mut cache = Cache::new(book.dict.len(), book.shape.slots);
+    let mut steps = Vec::new();
+    let mut loads = 0usize;
+    for t in 0..stop {
+        let mut step = previous.steps[t].clone();
+        for i in 0..step.writes.len() {
+            let u = step.writes[i];
+            let id = crate::catalog::lookup(&book.dict, &old.dict[u.id]).unwrap();
+            step.writes[i].id = id;
+            cache.overwrite(u.slot, id);
+        }
+        loads += step.writes.len();
+        steps.push(step);
+    }
+    for t in stop..book.shape.frames {
+        let step = cache.draw(book, uses, t, true);
+        loads += step.writes.len();
+        steps.push(step);
+    }
+    Plan { steps, loads }
+}

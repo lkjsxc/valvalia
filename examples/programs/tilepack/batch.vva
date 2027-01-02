@@ -1,0 +1,101 @@
+use crate::bits::hex;
+use crate::canon::Tile;
+use crate::catalog;
+use crate::grid::{Movie, Shape};
+use crate::input::{Fields, Fault};
+use crate::rows::{self, Reply, Saved, Tag};
+use crate::{plan, validate, wire};
+
+pub struct Owner {
+    pub top: Saved,
+    pub bottom: Saved,
+    pub next: usize,
+    pub request: usize,
+    pub document: usize,
+    pub revision: usize,
+    pub cut: usize,
+}
+
+pub fn owner(cut: usize) -> Owner {
+    Owner {
+        top: rows::empty(),
+        bottom: rows::empty(),
+        next: 0,
+        request: 0,
+        document: 1,
+        revision: 0,
+        cut,
+    }
+}
+
+impl Owner {
+    pub fn tag(&self, slot: usize, s: Shape) -> Tag {
+        let first = if slot == 0 { 0 } else { self.cut };
+        let end = if slot == 0 { self.cut } else { s.rows };
+        Tag {
+            document: self.document,
+            edit: self.revision,
+            request: self.request,
+            frame: self.next,
+            slot,
+            first,
+            end,
+        }
+    }
+
+    pub fn accept(&mut self, s: Shape, pixels: &[u8], a: Reply, b: Reply,
+                  log: &mut String) -> Result<usize, Fault> {
+        validate::contents(s, self.tag(0, s), &self.top, pixels, &a)?;
+        validate::contents(s, self.tag(1, s), &self.bottom, pixels, &b)?;
+        let count = a.changes.len() + b.changes.len();
+        if !log.is_empty() {
+            log.push_str(&format!(" frame {} {}", self.next, count));
+            append(log, &a);
+            append(log, &b);
+        }
+        self.top = a.saved;
+        self.bottom = b.saved;
+        self.next += 1;
+        Ok(count)
+    }
+
+    pub fn collect(&self, out: &mut Vec<Tile>) {
+        for tile in &self.top.tiles {
+            out.push(tile.clone());
+        }
+        for tile in &self.bottom.tiles {
+            out.push(tile.clone());
+        }
+    }
+}
+
+fn append(log: &mut String, reply: &Reply) {
+    for c in &reply.changes {
+        log.push_str(&format!(" {} {} {} {}", c.row, c.col, hex(&c.bytes), c.flip));
+    }
+}
+
+pub fn gather(movie: &Movie, cut: usize, log: &mut String) -> Result<(Vec<Tile>, usize), Fault> {
+    let mut state = owner(cut);
+    let s = movie.shape;
+    let mut out = Vec::new();
+    let mut packed = 0usize;
+    for screen in &movie.grids {
+        let (a, b) = crate::dispatch::issue(&mut state, s, screen, false);
+        packed += state.accept(s, screen, a, b, log)?;
+        state.collect(&mut out);
+    }
+    Ok((out, packed))
+}
+
+pub fn run(movie: &Movie, fields: &mut Fields) -> Result<String, Fault> {
+    let cut = fields.bound(0, movie.shape.rows)?;
+    fields.finish()?;
+    let mut log = String::from("batch");
+    let (tiles, _) = gather(movie, cut, &mut log)?;
+    let book = catalog::build(movie.shape, &tiles)?;
+    let plan = plan::optimal(&book);
+    log.push(' ');
+    log.push_str(&wire::write(&book, &plan));
+    Ok(log)
+}

@@ -1,0 +1,57 @@
+// Explain the eviction choices of one planned frame using the original
+// demand sets. This diagnostic path scans forward independently of cursors.
+use crate::bits::hex;
+use crate::catalog::Book;
+use crate::input::{fail, Fault};
+use crate::plan::{self, Upload};
+use crate::player::{self, Resident};
+
+fn next(book: &Book, id: usize, t: usize) -> usize {
+    for later in t + 1..book.shape.frames {
+        if book.frames[later].need.contains(&id) {
+            return later;
+        }
+    }
+    book.shape.frames
+}
+
+fn candidate(book: &Book, resident: Resident, t: usize) -> String {
+    if resident.since == book.shape.frames {
+        return String::from("empty");
+    }
+    let bytes = hex(&book.dict[resident.id]);
+    if book.frames[t].need.contains(&resident.id) {
+        return format!("{} pinned", bytes);
+    }
+    let use_at = next(book, resident.id, t);
+    if use_at == book.shape.frames {
+        return format!("{} never", bytes);
+    }
+    format!("{} next {}", bytes, use_at)
+}
+
+fn describe(book: &Book, slots: &[Resident], time: usize, write: Upload) -> String {
+    let mut out = format!(" load {} into {}", hex(&book.dict[write.id]), write.slot);
+    for i in 0..slots.len() {
+        let why = candidate(book, slots[i], time);
+        out.push_str(&format!(" slot {} {}", i, why));
+    }
+    out
+}
+
+pub fn explanation(book: &Book, time: usize) -> Result<String, Fault> {
+    if time >= book.shape.frames {
+        return Err(fail("frame", time));
+    }
+    let result = plan::optimal(book);
+    let mut slots = player::empty(book.shape);
+    for t in 0..time {
+        player::upload(&mut slots, &result.steps[t], t);
+    }
+    let mut out = format!("at {} writes {}", time, result.steps[time].writes.len());
+    for u in &result.steps[time].writes {
+        out.push_str(&describe(book, &slots, time, *u));
+        slots[u.slot] = Resident { id: u.id, since: time };
+    }
+    Ok(out)
+}

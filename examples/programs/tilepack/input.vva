@@ -1,0 +1,76 @@
+// Locations count whitespace-separated fields from zero, including the verb.
+pub struct Fault {
+    pub code: String,
+    pub at: usize,
+}
+
+pub fn fail(code: &str, at: usize) -> Fault {
+    Fault { code: code.to_string(), at }
+}
+
+pub struct Fields<'a> {
+    pub words: Vec<&'a str>,
+    pub pos: usize,
+}
+
+impl<'a> Fields<'a> {
+    pub fn word(&mut self) -> Result<&'a str, Fault> {
+        let i = self.pos;
+        if i == self.words.len() {
+            return Err(fail("end", i));
+        }
+        self.pos += 1;
+        Ok(self.words[i])
+    }
+
+    pub fn number(&mut self) -> Result<usize, Fault> {
+        let i = self.pos;
+        let word = self.word()?;
+        let mut n = 0usize;
+        for b in word.bytes() {
+            if b < 48 || b > 57 {
+                return Err(fail("digit", i));
+            }
+            let d = (b - 48) as usize;
+            if n > (usize::MAX - d) / 10 {
+                return Err(fail("overflow", i));
+            }
+            n = n * 10 + d;
+        }
+        Ok(n)
+    }
+
+    pub fn bound(&mut self, lo: usize, hi: usize) -> Result<usize, Fault> {
+        let i = self.pos;
+        let n = self.number()?;
+        if n < lo || n > hi {
+            return Err(fail("range", i));
+        }
+        Ok(n)
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if self.pos != self.words.len() {
+            return Err(fail("extra", self.pos));
+        }
+        Ok(())
+    }
+
+    pub fn pixels(&mut self, w: usize, h: usize) -> Result<Vec<u8>, Fault> {
+        let mut data = Vec::new();
+        for _ in 0..h {
+            let at = self.pos;
+            let row = self.word()?;
+            if row.len() != w {
+                return Err(fail("width", at));
+            }
+            for b in row.bytes() {
+                if b < 48 || b > 51 {
+                    return Err(fail("pixel", at));
+                }
+                data.push(b - 48);
+            }
+        }
+        Ok(data)
+    }
+}

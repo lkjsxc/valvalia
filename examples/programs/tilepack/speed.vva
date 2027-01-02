@@ -1,0 +1,70 @@
+// Timing has its own entry. Normal packing never needs a clock.
+mod input;
+mod grid;
+mod format;
+mod bits;
+mod canon;
+mod catalog;
+mod plan;
+mod future;
+mod wire;
+mod rows;
+mod compare;
+
+use input::{fail, Fault, Fields};
+
+fn now(clock: &mut Clock) -> Result<usize, Fault> {
+    match clock.nanoseconds() {
+        Ok(ns) => Ok(ns),
+        Err(_) => Err(fail("clock", 0)),
+    }
+}
+
+fn run(line: &[u8], clock: &mut Clock) -> Result<String, Fault> {
+    let Ok(text) = std::str::from_utf8(line) else {
+        return Err(fail("text", 0));
+    };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut fields = Fields { words, pos: 0 };
+    let strategy = fields.word()?;
+    if strategy != "full" && strategy != "changed" {
+        return Err(fail("strategy", 0));
+    }
+    let movie = grid::read(&mut fields)?;
+    fields.finish()?;
+    let indexed = strategy == "changed";
+    let begin = now(clock)?;
+    let result = compare::sample(&movie, indexed)?;
+    let elapsed = now(clock)? - begin;
+    Ok(format!("{} {} {} {} {} {}", elapsed, result.packed, result.visits,
+               result.loads, result.text.len(), result.text))
+}
+
+fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut chunk = [0u8; 4096];
+    let mut line = Vec::new();
+    loop {
+        let Ok(n) = input.read(&mut chunk) else {
+            out.write(b"err input 0\n");
+            return;
+        };
+        if n == 0 {
+            return;
+        }
+        for &b in &chunk[..n] {
+            if b == 10 {
+                match run(&line, &mut clock) {
+                    Ok(record) => out.write(record.as_bytes()),
+                    Err(e) => out.write(format!("err {} {}", e.code, e.at).as_bytes()),
+                }
+                out.write(b"\n");
+                line.clear();
+            } else if line.len() == 524288 {
+                out.write(b"err bytes 524288\n");
+                return;
+            } else {
+                line.push(b);
+            }
+        }
+    }
+}

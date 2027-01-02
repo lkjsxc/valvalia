@@ -1,0 +1,113 @@
+use crate::format::{Blank, Format};
+use crate::grid::Movie;
+
+struct Small;
+struct Large;
+
+impl Format for Small {
+    const SIDE: usize = 2;
+    type Plane<T> = [T; 2];
+    fn side() -> usize {
+        <Small as Format>::SIDE
+    }
+}
+
+impl Format for Large {
+    const SIDE: usize = 8;
+    type Plane<T> = [T; 8];
+    fn side() -> usize {
+        <Large as Format>::SIDE
+    }
+}
+
+impl Blank for Small {
+    fn plane() -> Self::Plane<u8> {
+        [0u8; 2]
+    }
+}
+
+impl Blank for Large {
+    fn plane() -> Self::Plane<u8> {
+        [0u8; 8]
+    }
+}
+
+fn encode<const N: usize>(pixels: &[u8], mut low: [u8; N], mut high: [u8; N]) -> [u8; N * 2] {
+    for y in 0..N {
+        for x in 0..N {
+            let p = pixels[y * N + x];
+            low[y] |= (p & 1) << (7 - x);
+            high[y] |= (p >> 1) << (7 - x);
+        }
+    }
+    let mut bytes = [0u8; N * 2];
+    for i in 0..N {
+        bytes[i] = low[i];
+        bytes[N + i] = high[i];
+    }
+    bytes
+}
+
+fn small(pixels: &[u8]) -> [u8; 4] {
+    encode(pixels, Small::plane(), Small::plane())
+}
+
+fn large(pixels: &[u8]) -> [u8; 16] {
+    encode(pixels, Large::plane(), Large::plane())
+}
+
+pub fn pack(side: usize, pixels: &[u8]) -> Vec<u8> {
+    if side == Small::side() {
+        return small(pixels).to_vec();
+    }
+    assert!(side == Large::side());
+    large(pixels).to_vec()
+}
+
+// Box<[u8]> is unavailable. Keep both upload sizes precise, with one
+// allocation per queued word, and expose a borrowed slice when draining.
+pub enum Queued {
+    Four(Box<[u8; 4]>),
+    Sixteen(Box<[u8; 16]>),
+}
+
+pub fn queue(q: &mut Vec<Queued>, side: usize, pixels: &[u8]) {
+    if side == Small::side() {
+        q.push(Queued::Four(Box::new(small(pixels))));
+    } else {
+        assert!(side == Large::side());
+        q.push(Queued::Sixteen(Box::new(large(pixels))));
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    let table = b"0123456789abcdef";
+    for &b in bytes {
+        out.push(table[(b / 16) as usize] as char);
+        out.push(table[(b % 16) as usize] as char);
+    }
+    out
+}
+
+pub fn enqueue(q: &mut Vec<Queued>, movie: &Movie) {
+    let s = movie.shape;
+    for grid in &movie.grids {
+        for i in 0..s.cells() {
+            let pixels = s.tile(grid, i);
+            queue(q, s.side, &pixels);
+        }
+    }
+}
+
+pub fn dump(q: &[Queued]) -> String {
+    let mut out = String::from("bytes");
+    for item in q {
+        out.push(' ');
+        match item {
+            Queued::Four(bytes) => out.push_str(&hex(&**bytes)),
+            Queued::Sixteen(bytes) => out.push_str(&hex(&**bytes)),
+        }
+    }
+    out
+}
