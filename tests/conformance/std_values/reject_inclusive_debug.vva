@@ -4,3 +4,4 @@ struct Label(u8);
 pub fn probe() -> usize {
     format!("{:?}", Label(1)..=Label(2)).len()
 }
+// exact: $LIBRARY/fmt.vva:756:25: E_TRAIT range::RangeInclusive<Label> does not implement $std::fmt::Debug
