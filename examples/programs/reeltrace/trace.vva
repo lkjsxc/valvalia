@@ -1,0 +1,110 @@
+//! Half-open coordinate translation. A slice always retains orientation,
+//! even if the clipped range contains just one label.
+use crate::stock::Inventory;
+use crate::manifest::{Sheet, coordinate};
+use crate::run::Run;
+
+#[derive(Clone, Copy)]
+pub struct Window {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Window {
+    pub fn read(a: &str, b: &str, size: usize) -> Result<Self, &'static str> {
+        let start = coordinate(a)?;
+        let end = coordinate(b)?;
+        if start >= end || end > size { return Err("range"); }
+        Ok(Self { start, end })
+    }
+
+    pub fn intersect(&self, other: Window) -> Option<Window> {
+        let start = self.start.max(other.start);
+        let end = self.end.min(other.end);
+        if start < end { Some(Window { start, end }) } else { None }
+    }
+
+    pub fn length(&self) -> usize { self.end - self.start }
+}
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub key: usize,
+    pub window: Window,
+}
+
+pub fn back_request(stock: &Inventory, sheet: &Sheet, row: &[&str])
+    -> Result<Request, &'static str> {
+    let key = stock.locate(sheet, row[1], row[2])?;
+    let window = Window::read(row[3], row[4], stock.bins[key].length)?;
+    Ok(Request { key, window })
+}
+
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub slot: usize,
+    pub range: Window,
+    pub source: Run,
+}
+
+impl Hit {
+    pub fn whole(slot: usize, start: usize, source: Run) -> Self {
+        let range = Window { start, end: start + source.length() };
+        Self { slot, range, source }
+    }
+
+    pub fn clip_destination(&self, query: Window) -> Option<Hit> {
+        let range = self.range.intersect(query)?;
+        let skip = range.start - self.range.start;
+        let source = self.source.clip(skip, skip + range.length());
+        Some(Hit { slot: self.slot, range, source })
+    }
+
+    pub fn clip_source(&self, query: Window) -> Option<Hit> {
+        let bounds = Window { start: self.source.low, end: self.source.high };
+        let overlap = bounds.intersect(query)?;
+        let offset = if self.source.reverse {
+            self.source.high - overlap.end
+        } else {
+            overlap.start - self.source.low
+        };
+        let source = Run {
+            master: self.source.master,
+            low: overlap.start,
+            high: overlap.end,
+            reverse: self.source.reverse,
+        };
+        Some(Hit::whole(self.slot, self.range.start + offset, source))
+    }
+
+    pub fn describe(&self, stock: &Inventory, sheet: &Sheet) -> String {
+        let label = stock.bins[self.slot].dest.label(sheet);
+        let mark = if self.source.reverse { "-" } else { "+" };
+        format!("{}@{}-{}={}@{}-{}{}", label, self.range.start, self.range.end,
+            sheet.name(self.source.master), self.source.low, self.source.high, mark)
+    }
+}
+
+// The underlying runs are maximal. Clipping the outside edges cannot
+// change compatibility at an interior seam.
+pub fn back_scan(stock: &Inventory, query: Request) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut start = 0usize;
+    for r in &stock.bins[query.key].runs {
+        let row = Hit::whole(query.key, start, *r);
+        if let Some(part) = row.clip_destination(query.window) {
+            hits.push(part);
+        }
+        start += r.length();
+    }
+    hits
+}
+
+pub fn render(stock: &Inventory, sheet: &Sheet, hits: &[Hit], prefix: &str) -> String {
+    let mut result = String::from(prefix);
+    for hit in hits {
+        result.push_str(" ");
+        result.push_str(&hit.describe(stock, sheet));
+    }
+    result
+}

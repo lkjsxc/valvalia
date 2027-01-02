@@ -1,0 +1,27 @@
+new A 6
+cut A 2 L R
+cut R 2 M N
+pack M B
+pack L B
+pack N B
+?open 0 1 back box B 0 6
+?open 1 2 find A 0 6
+?open 0 1 find A 0 6
+?next 0 7 2
+?next 0 7 2
+new C 3
+?cancel 1 8 4
+?pins
+?open 1 2 find A 0 6
+?next 0 7 4
+?pins
+?open 1 1 find A 0 6
+?cancel 1 8 4
+?cancel 1 18 2
+?cancel 1 18 2
+?pins
+?open 2 1 find A 0 6
+?open 0 0 find A 0 6
+?open 1 33 find A 0 6
+?open 1 32 back box B 1 5
+.

@@ -1,0 +1,9 @@
+new A 1000000000000
+new B 1000000000000
+splice A B C
+?back roll C 999999999999 1000000000001
+cut C 1000000000001 L R
+?ends L
+?ends R
+?audit
+.

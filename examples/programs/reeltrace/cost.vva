@@ -1,0 +1,112 @@
+//! Comparable payload accounting across layouts and execution engines.
+//! Count numeric columns as eight bytes and directions as one.
+//! No spare capacity, object headers, allocator or manifest bytes.
+use crate::stock::Inventory;
+use crate::trace::{Hit, Request};
+use crate::page::Cursor;
+
+pub fn payload(stock: &Inventory) -> usize {
+    // Masters have name and length. Each bin stores kind, key, optional
+    // reason, length and count (including consumed-name tombstones).
+    let mut bytes = stock.masters.len() * 16;
+    for bin in &stock.bins {
+        bytes += 25;
+        if !bin.dest.is_roll() && !bin.dest.is_box() { bytes += 8; }
+        // Source triple + direction + destination offset.
+        bytes += 33 * bin.runs.len();
+    }
+    // Source index repeats the triple and sign and adds slot, start, end.
+    bytes + stock.sources.len() * 49
+}
+
+pub struct Report {
+    pub runs: usize,
+    pub bytes: usize,
+    pub pages: usize,
+    pub sum: usize,
+}
+
+impl Report {
+    pub fn empty() -> Self {
+        Self { runs: 0, bytes: 0, pages: 0, sum: 0 }
+    }
+
+    pub fn accept(&mut self, hits: &[Hit]) {
+        for h in hits {
+            // Use a position-dependent fold. The benchmark coordinates
+            // are bounded but the fold also works on real logs.
+            let code = h.range.start + 3 * h.range.end + 7 * h.source.low
+                + 11 * h.source.high + 13 * h.source.master + 17 * h.slot
+                + if h.source.reverse { 19usize } else { 0usize };
+            self.sum = (self.sum * 131 + code) % 1000000007;
+        }
+    }
+
+    pub fn same_answer(&self, other: &Report) -> bool {
+        self.pages == other.pages && self.sum == other.sum
+    }
+}
+
+pub fn lookup(stock: &Inventory, query: Request, indexed: bool, answer: &mut Report) {
+    if indexed {
+        let selected = stock.sources.find(query);
+        answer.runs += selected.visited;
+        answer.accept(&selected.hits);
+    } else {
+        let hits = crate::recall::scan(stock, query);
+        answer.runs += stock.count;
+        answer.accept(&hits);
+    }
+}
+
+pub fn drain(stock: &Inventory, mut c: Cursor, answer: &mut Report) {
+    while !c.finished() {
+        let p = crate::page::read(stock, c);
+        answer.pages += 1;
+        answer.runs += p.hits.len();
+        answer.accept(&p.hits);
+        c = p.after;
+    }
+}
+
+// Both copies are live at the same instant in the copy variant. In the
+// shared variant both slots read their own cursor against one saved table.
+pub fn two(stock: &Inventory, request: Request, width: usize, copy: bool,
+    answer: &mut Report) {
+    let first = Cursor {
+        slot: 0,
+        reader: 1,
+        revision: 1,
+        width,
+        forward: true,
+        query: request,
+    };
+    let mut second = first;
+    second.slot = 1;
+    second.reader = 2;
+    let saved = stock.clone();
+    if copy {
+        let other = stock.clone();
+        drain(&saved, first, answer);
+        drain(&other, second, answer);
+    } else {
+        drain(&saved, first, answer);
+        drain(&saved, second, answer);
+    }
+}
+
+pub fn compare(stock: &Inventory, query: Request, width: usize)
+    -> Result<String, &'static str> {
+    if width == 0 || width > 32 { return Err("width"); }
+    let scan = crate::recall::scan(stock, query);
+    let found = stock.sources.find(query);
+    if !crate::audit::agree(&scan, &found.hits) { return Err("index"); }
+    let mut copies = Report::empty();
+    let mut shared = Report::empty();
+    two(stock, query, width, true, &mut copies);
+    two(stock, query, width, false, &mut shared);
+    if !copies.same_answer(&shared) { return Err("page"); }
+    let bytes = payload(stock);
+    Ok(format!("scan {} index {} copy {} share {} pages {}",
+        stock.count, found.visited, 2 * bytes, bytes, shared.pages))
+}

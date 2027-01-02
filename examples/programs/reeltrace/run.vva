@@ -1,0 +1,87 @@
+//! A contiguous interval of a single master. Bounds always increase.
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub master: usize,
+    pub low: usize,
+    pub high: usize,
+    pub reverse: bool,
+}
+
+impl Run {
+    pub fn whole(master: usize, length: usize) -> Self {
+        Self { master, low: 0, high: length, reverse: false }
+    }
+
+    pub fn length(&self) -> usize {
+        self.high - self.low
+    }
+
+    pub fn source(&self, offset: usize) -> usize {
+        if self.reverse { self.high - 1 - offset } else { self.low + offset }
+    }
+
+    // Both endpoints are offsets from the beginning of this run in the roll.
+    pub fn clip(&self, start: usize, end: usize) -> Run {
+        let (low, high) = if self.reverse {
+            (self.high - end, self.high - start)
+        } else {
+            (self.low + start, self.low + end)
+        };
+        Run { master: self.master, low, high, reverse: self.reverse }
+    }
+}
+
+pub fn cut(input: Vec<Run>, at: usize) -> (Vec<Run>, Vec<Run>) {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut start = 0usize;
+    for run in input {
+        let end = start + run.length();
+        if end <= at {
+            left.push(run);
+        } else if start >= at {
+            right.push(run);
+        } else {
+            left.push(run.clip(0, at - start));
+            right.push(run.clip(at - start, run.length()));
+        }
+        start = end;
+    }
+    (left, right)
+}
+
+pub fn adjacent(a: Run, b: Run) -> bool {
+    if a.master != b.master || a.reverse != b.reverse { return false; }
+    if a.reverse { a.low == b.high } else { a.high == b.low }
+}
+
+fn next_run<'a, I: Iterator<Item = &'a Run>>(iter: &mut I) -> Option<&'a Run> {
+    iter.next()
+}
+
+// Keep the first borrowed item while advancing to the next.
+fn compress(runs: &[Run]) -> Vec<Run> {
+    let mut result = Vec::new();
+    let mut iter = runs.iter();
+    let Some(mut current) = next_run(&mut iter) else { return result };
+    let mut low = current.low;
+    let mut high = current.high;
+    while let Some(next) = next_run(&mut iter) {
+        if adjacent(*current, *next) {
+            low = low.min(next.low);
+            high = high.max(next.high);
+        } else {
+            result.push(Run { master: current.master, low, high, reverse: current.reverse });
+            low = next.low;
+            high = next.high;
+        }
+        current = next;
+    }
+    result.push(Run { master: current.master, low, high, reverse: current.reverse });
+    result
+}
+
+pub fn join(mut left: Vec<Run>, right: Vec<Run>) -> Vec<Run> {
+    for r in right { left.push(r); }
+    compress(&left)
+}

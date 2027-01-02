@@ -1,0 +1,7 @@
+new A 8
+cut A 3 L R
+rewind R Back
+pack Back B
+?find A 4 6
+?back box B 2 4
+.

@@ -1,0 +1,19 @@
+new A 8
+cut A 2 L R
+cut R 3 M N
+pack N Q
+pack L Q
+pack M Q
+?open 1 1 back box Q 0 8
+?round paired normal hold
+?cancel 1 7 3
+?pins
+?open 1 1 find A 0 8
+?open 0 2 back box Q 0 8
+?round paired normal late
+?round paired normal serve
+?pins
+?round paired normal serve
+?pins
+?round paired normal late
+.

@@ -1,0 +1,11 @@
+new A 12
+new B 4
+cut A 3 C D
+cut D 2 E F
+pack C Q
+scrap E wet
+?compare A 0 12 1
+?compare A 5 6 4
+?compare A 2 8 2
+?compare B 0 4 1
+.

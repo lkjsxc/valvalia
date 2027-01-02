@@ -1,0 +1,16 @@
+new Red 8
+cut Red 3 L R
+pack R Red
+pack L Red
+new Ink 5
+scrap Ink faded
+new Pad 2
+?size box Red
+?size roll Red
+?size scrap 6
+?size scrap 7
+?size roll Pad
+pack Pad ?
+pack R X
+?account
+.

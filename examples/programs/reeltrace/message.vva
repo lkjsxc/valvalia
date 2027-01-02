@@ -1,0 +1,83 @@
+//! Owned requests and answers. Slots are stable across different schedules.
+//! A missing cursor requests an idle acknowledgement, never end of log.
+use crate::page::{Cursor, Page};
+use crate::readers::Readers;
+use crate::manifest::Sheet;
+
+pub struct Batch {
+    pub request: usize,
+    pub slot: usize,
+    pub cursor: Option<Cursor>,
+}
+
+pub struct Reply {
+    pub request: usize,
+    pub slot: usize,
+    pub page: Option<Page>,
+    pub failed: bool,
+}
+
+impl Batch {
+    pub fn issue(table: &Readers, request: usize, slot: usize) -> Self {
+        Self { request, slot, cursor: table.slots[slot] }
+    }
+
+    pub fn work(self, table: &Readers) -> Reply {
+        let mut answer = Reply {
+            request: self.request,
+            slot: self.slot,
+            page: None,
+            failed: false,
+        };
+        if let Some(c) = self.cursor {
+            if let Some(stock) = table.snapshot(c.revision) {
+                answer.page = Some(crate::page::read(stock, c));
+            } else {
+                answer.failed = true;
+            }
+        }
+        answer
+    }
+}
+
+impl Reply {
+    pub fn validate(&self, table: &Readers, request: usize, slot: usize)
+        -> Result<(), &'static str> {
+        if self.slot != slot { return Err("slot"); }
+        if self.request != request { return Err("request"); }
+        if self.failed { return Err("missing"); }
+        let expected = table.slots[slot];
+        match &self.page {
+            None => {
+                if expected.is_some() { return Err("empty"); }
+            }
+            Some(page) => {
+                let Some(c) = expected else { return Err("idle") };
+                if page.before.reader != c.reader { return Err("reader"); }
+                if page.before.revision != c.revision { return Err("revision"); }
+                if !page.before.same(c) { return Err("position"); }
+                let Some(inventory) = table.snapshot(c.revision) else {
+                    return Err("missing");
+                };
+                if !page.valid(inventory, c) { return Err("content"); }
+            }
+        }
+        Ok(())
+    }
+
+    // Validation of both slots precedes even formatting. The owner still
+    // holds the last pin while it dereferences slot numbers to print names.
+    pub fn describe(&self, table: &Readers, sheet: &Sheet) -> String {
+        match &self.page {
+            Some(page) => {
+                let stock = table.snapshot(page.before.revision).unwrap();
+                page.describe(stock, sheet)
+            }
+            None => format!("idle {}", self.slot),
+        }
+    }
+
+    pub fn apply(&self, table: &mut Readers) {
+        if let Some(page) = &self.page { table.advance(page); }
+    }
+}

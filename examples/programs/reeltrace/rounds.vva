@@ -1,0 +1,169 @@
+//! Dispatch two slots from one snapshot and check both proposals at the owner.
+//! Faults and delayed messages are inserted after the join. No task can
+//! write the cursor table or observe the scheduling width.
+use crate::message::{Batch, Reply};
+use crate::readers::Readers;
+use crate::manifest::Sheet;
+
+#[derive(Clone, Copy)]
+enum Action {
+    Serve,
+    Hold,
+    Late,
+    Request,
+    Slot,
+    Reader,
+    Revision,
+    Position,
+    Advance,
+    Direction,
+    Omit,
+}
+
+#[derive(Clone, Copy)]
+struct Plan {
+    paired: bool,
+    reverse: bool,
+    action: Action,
+}
+
+fn plan(row: &[&str]) -> Result<Plan, &'static str> {
+    let paired = match row[1] {
+        "paired" => true,
+        "serial" => false,
+        _ => return Err("mode"),
+    };
+    let reverse = match row[2] {
+        "normal" => false,
+        "reverse" => true,
+        _ => return Err("order"),
+    };
+    let action = match row[3] {
+        "serve" => Action::Serve,
+        "hold" => Action::Hold,
+        "late" => Action::Late,
+        "request" => Action::Request,
+        "slot" => Action::Slot,
+        "reader" => Action::Reader,
+        "revision" => Action::Revision,
+        "position" => Action::Position,
+        "advance" => Action::Advance,
+        "direction" => Action::Direction,
+        "omit" => Action::Omit,
+        _ => return Err("action"),
+    };
+    Ok(Plan { paired, reverse, action })
+}
+
+// The delayed answer owns only coordinates and IDs. Keeping it after a
+// cancellation must neither pin an inventory nor enable an old lookup.
+pub struct Desk {
+    pub readers: Readers,
+    serial: usize,
+    delayed: Option<Reply>,
+    report: String,
+}
+
+fn damage(answer: &mut Reply, action: Action) -> Result<(), &'static str> {
+    match action {
+        Action::Serve => return Ok(()),
+        Action::Request => {
+            answer.request -= 1;
+            return Ok(());
+        }
+        Action::Slot => {
+            answer.slot = 0;
+            return Ok(());
+        }
+        Action::Omit => {
+            answer.page = None;
+            return Ok(());
+        }
+        _ => {}
+    }
+    let Some(page) = answer.page.as_mut() else { return Err("idle") };
+    match action {
+        Action::Reader => page.before.reader += 1,
+        Action::Revision => page.before.revision += 1,
+        Action::Position => page.before.query.window.start += 1,
+        Action::Advance => page.after.query.window.start += 1,
+        Action::Direction => {
+            let first = &mut page.hits[0];
+            first.source.reverse = !first.source.reverse;
+        }
+        _ => return Err("action"),
+    }
+    Ok(())
+}
+
+impl Desk {
+    pub fn new() -> Self {
+        Self {
+            readers: Readers::new(),
+            serial: 0,
+            delayed: None,
+            report: String::new(),
+        }
+    }
+
+    fn decide(&mut self, sheet: &Sheet, order: Plan, first: Reply, mut second: Reply)
+        -> Result<String, &'static str> {
+        match order.action {
+            Action::Hold => {
+                if self.delayed.is_some() { return Err("full"); }
+                second.validate(&self.readers, self.serial, 1)?;
+                self.delayed = Some(second);
+                return Ok(String::from("held"));
+            }
+            Action::Late => {
+                let Some(old) = self.delayed.take() else { return Err("absent") };
+                second = old;
+            }
+            _ => damage(&mut second, order.action)?,
+        }
+        if order.reverse {
+            second.validate(&self.readers, self.serial, 1)?;
+            first.validate(&self.readers, self.serial, 0)?;
+        } else {
+            first.validate(&self.readers, self.serial, 0)?;
+            second.validate(&self.readers, self.serial, 1)?;
+        }
+
+        // Always publish in slot order. All observable changes follow the
+        // second successful validation, including retirement of old stock.
+        let left = first.describe(&self.readers, sheet);
+        let right = second.describe(&self.readers, sheet);
+        first.apply(&mut self.readers);
+        second.apply(&mut self.readers);
+        self.readers.release();
+        Ok(format!("{} | {} | {}", left, right, self.readers.pins()))
+    }
+
+    fn accept(&mut self, sheet: &Sheet, order: Plan, a: Reply, b: Reply) {
+        let verdict = self.decide(sheet, order, a, b);
+        self.report = match verdict {
+            Ok(text) => format!("round {} {}", self.serial, text),
+            Err(why) => format!("round {} reject {}", self.serial, why),
+        };
+    }
+
+    pub fn run(&mut self, sheet: &Sheet, row: &[&str]) -> Result<String, &'static str> {
+        let order = plan(row)?;
+        // This counter is bounded by the 2,048 queries in this log. It is
+        // separate from both revision and reader identity and never rolls back.
+        self.serial += 1;
+        let left = Batch::issue(&self.readers, self.serial, 0);
+        let right = Batch::issue(&self.readers, self.serial, 1);
+        if order.paired {
+            std::task::update(self,
+                move |old| left.work(&old.readers),
+                move |old| right.work(&old.readers),
+                move |owner, a, b| owner.accept(sheet, order, a, b));
+        } else {
+            let a = left.work(&self.readers);
+            let b = right.work(&self.readers);
+            self.accept(sheet, order, a, b);
+        }
+        Ok(std::mem::take(&mut self.report))
+    }
+}

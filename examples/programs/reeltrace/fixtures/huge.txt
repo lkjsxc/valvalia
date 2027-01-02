@@ -1,0 +1,9 @@
+new Long 1000000000000
+cut Long 1 A B
+cut B 999999999998 C D
+?ends A
+?ends C
+?ends D
+?find Long 999999999998 1000000000000
+?audit
+.

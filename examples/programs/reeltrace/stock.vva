@@ -1,0 +1,227 @@
+//! Slots are never reused. A consumed roll keeps its place and name.
+use crate::run::{Run, cut};
+use crate::destination::Dest;
+use crate::manifest::Sheet;
+
+#[derive(Clone)]
+pub struct Bin {
+    pub dest: Dest,
+    pub length: usize,
+    pub runs: Vec<Run>,
+    pub offsets: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Master {
+    pub name: usize,
+    pub length: usize,
+}
+
+#[derive(Clone)]
+pub struct Inventory {
+    pub bins: Vec<Bin>,
+    pub masters: Vec<Master>,
+    pub count: usize,
+    pub sources: crate::index::Sources,
+}
+
+impl Inventory {
+    pub fn empty() -> Self {
+        Self { bins: Vec::new(), masters: Vec::new(), count: 0, sources: crate::index::Sources::new() }
+    }
+
+    pub fn master(&self, name: usize) -> Result<Master, &'static str> {
+        for m in &self.masters {
+            if m.name == name { return Ok(*m); }
+        }
+        Err("unknown")
+    }
+
+    fn fresh(&self, name: usize) -> Result<(), &'static str> {
+        for bin in &self.bins {
+            if bin.dest.roll_is(name) { return Err("used"); }
+        }
+        Ok(())
+    }
+
+    pub fn live(&self, name: usize) -> Result<usize, &'static str> {
+        for i in 0..self.bins.len() {
+            let bin = &self.bins[i];
+            if bin.dest.roll_is(name) {
+                if bin.runs.is_empty() { return Err("consumed"); }
+                return Ok(i);
+            }
+        }
+        Err("unknown")
+    }
+
+    fn add(&mut self, name: usize, length: usize, runs: Vec<Run>) {
+        self.place(Dest::roll(name), length, runs);
+    }
+
+    fn place(&mut self, dest: Dest, length: usize, runs: Vec<Run>) {
+        let slot = self.bins.len();
+        let mut offsets = Vec::new();
+        let mut offset = 0usize;
+        for r in &runs {
+            offsets.push(offset);
+            self.sources.insert(slot, offset, *r);
+            offset += r.length();
+        }
+        self.count += runs.len();
+        self.bins.push(Bin { dest, length, runs, offsets });
+    }
+
+    fn take(&mut self, slot: usize) -> Vec<Run> {
+        let removed = std::mem::take(&mut self.bins[slot].runs);
+        self.count -= removed.len();
+        self.bins[slot].offsets.clear();
+        for r in &removed { self.sources.erase(*r); }
+        removed
+    }
+
+    pub fn create(&mut self, name: usize, length: usize) -> Result<(), &'static str> {
+        if length == 0 { return Err("length"); }
+        self.fresh(name)?;
+        if self.count == 128 { return Err("runs"); }
+        self.masters.push(Master { name, length });
+        self.add(name, length, vec![Run::whole(name, length)]);
+        Ok(())
+    }
+
+    pub fn split(&mut self, name: usize, at: usize, a: usize, b: usize)
+        -> Result<(), &'static str> {
+        let slot = self.live(name)?;
+        let length = self.bins[slot].length;
+        if at == 0 || at >= length { return Err("range"); }
+        self.fresh(a)?;
+        self.fresh(b)?;
+        if a == b { return Err("used"); }
+        // A cut exactly on a seam consumes no extra run.
+        if self.count == 128 {
+            let mut offset = 0usize;
+            for r in &self.bins[slot].runs {
+                if offset < at && at < offset + r.length() { return Err("runs"); }
+                offset += r.length();
+            }
+        }
+        let (left, right) = cut(self.take(slot), at);
+        self.add(a, at, left);
+        self.add(b, length - at, right);
+        Ok(())
+    }
+
+    pub fn splice(&mut self, a: usize, b: usize, new: usize) -> Result<(), &'static str> {
+        let left = self.live(a)?;
+        let right = self.live(b)?;
+        if left == right { return Err("same"); }
+        self.fresh(new)?;
+        // At most 128 masters of at most 10^12 labels, on a 64-bit host.
+        let length = self.bins[left].length + self.bins[right].length;
+        let first = self.take(left);
+        let second = self.take(right);
+        self.add(new, length, crate::run::join(first, second));
+        Ok(())
+    }
+
+    pub fn rewind(&mut self, old: usize, new: usize) -> Result<(), &'static str> {
+        let slot = self.live(old)?;
+        self.fresh(new)?;
+        let length = self.bins[slot].length;
+        let mut runs = self.take(slot);
+        runs.reverse();
+        for run in &mut runs {
+            run.reverse = !run.reverse;
+        }
+        self.add(new, length, runs);
+        Ok(())
+    }
+
+    // Preserve every old box entry except a last run that coalesces.
+    fn append(&mut self, slot: usize, runs: Vec<Run>) {
+        let bin = &mut self.bins[slot];
+        for next in runs {
+            let last = bin.runs.len() - 1;
+            let old = bin.runs[last];
+            if crate::run::adjacent(old, next) {
+                self.sources.erase(old);
+                let merged = Run {
+                    master: old.master,
+                    low: old.low.min(next.low),
+                    high: old.high.max(next.high),
+                    reverse: old.reverse,
+                };
+                bin.runs[last] = merged;
+                self.sources.insert(slot, bin.offsets[last], merged);
+            } else {
+                self.sources.insert(slot, bin.length, next);
+                bin.offsets.push(bin.length);
+                bin.runs.push(next);
+                self.count += 1;
+            }
+            bin.length += next.length();
+        }
+    }
+
+    pub fn retire(&mut self, name: usize, dest: Dest) -> Result<(), &'static str> {
+        let slot = self.live(name)?;
+        let n = self.bins[slot].length;
+        let runs = self.take(slot);
+        if dest.is_box() {
+            for i in 0..self.bins.len() {
+                if self.bins[i].dest.box_is(dest.key()) {
+                    self.append(i, runs);
+                    return Ok(());
+                }
+            }
+        }
+        self.place(dest, n, runs);
+        Ok(())
+    }
+
+    pub fn locate(&self, sheet: &Sheet, kind: &str, key: &str) -> Result<usize, &'static str> {
+        if kind == "roll" { return self.live(sheet.id(key)?); }
+        if kind == "box" {
+            let id = sheet.id(key)?;
+            for i in 0..self.bins.len() {
+                if self.bins[i].dest.box_is(id) { return Ok(i); }
+            }
+        } else if kind == "scrap" {
+            let serial = crate::manifest::number(key)?;
+            for i in 0..self.bins.len() {
+                if self.bins[i].dest.scrap_is(serial) { return Ok(i); }
+            }
+        } else {
+            return Err("kind");
+        }
+        Err("unknown")
+    }
+
+    pub fn account(&self) -> String {
+        let mut stock = 0usize;
+        let mut scrap = 0usize;
+        let mut packed = 0usize;
+        for bin in &self.bins {
+            if !bin.runs.is_empty() {
+                if bin.dest.is_box() {
+                    packed += bin.length;
+                } else if bin.dest.is_roll() {
+                    stock += bin.length;
+                } else {
+                    scrap += bin.length;
+                }
+            }
+        }
+        format!("stock {} packed {} scrap {}", stock, packed, scrap)
+    }
+
+    pub fn ends(&self, sheet: &Sheet, name: usize) -> Result<String, &'static str> {
+        let slot = self.live(name)?;
+        let bin = &self.bins[slot];
+        let first = &bin.runs[0];
+        let last = &bin.runs[bin.runs.len() - 1];
+        Ok(format!("ends {} {} {} {} {}", bin.length,
+            sheet.name(first.master), first.source(0),
+            sheet.name(last.master), last.source(last.length() - 1)))
+    }
+}

@@ -1,0 +1,15 @@
+new X 7
+rewind X I
+?ends I
+rewind I J
+?ends J
+rewind J K
+cut K 1 Left Right
+?ends Left
+?ends Right
+cut Right 4 Down Tail
+?ends Down
+?ends Tail
+rewind Left X
+rewind X Nope
+.
